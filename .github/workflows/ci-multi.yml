@@ -15,6 +15,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   windows:
     name: Windows (windows-latest)
@@ -42,6 +45,10 @@ jobs:
             "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
             exit "$status"
           fi
+      - name: Publish logs to ci-logs branch
+        if: failure() || cancelled()
+        shell: bash
+        run: bash .github/scripts/publish-logs.sh
       - uses: actions/upload-artifact@v4
         with:
           name: MeowFollow-windows-x64
@@ -122,6 +129,10 @@ jobs:
           codesign --force --sign - MeowFollow.app
           ditto -c -k --keepParent MeowFollow.app dist/MeowFollow-macos-universal.zip
           lipo -info dist/swallow-follow
+      - name: Publish logs to ci-logs branch
+        if: failure() || cancelled()
+        shell: bash
+        run: bash .github/scripts/publish-logs.sh
       - uses: actions/upload-artifact@v4
         with:
           name: MeowFollow-macos-universal
@@ -159,6 +170,10 @@ jobs:
             "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
             exit "$status"
           fi
+      - name: Publish logs to ci-logs branch
+        if: failure() || cancelled()
+        shell: bash
+        run: bash .github/scripts/publish-logs.sh
       - uses: actions/upload-artifact@v4
         with:
           name: MeowFollow-linux-x64
