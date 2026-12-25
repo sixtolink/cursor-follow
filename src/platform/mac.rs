@@ -298,9 +298,10 @@ impl Desktop for MacDesktop {
 
     fn screen_bounds(&self, point: (i32, i32)) -> (i32, i32, i32, i32) {
         let p = self.to_appkit(point.0, point.1);
+        // NSArray 的 iter()/IntoIterator 要 NSEnumerator feature；用 count()/objectAtIndex 即可。
         let screens = NSScreen::screens(self.mtm);
-        for screen in screens.iter() {
-            let r = screen.frame();
+        for i in 0..screens.count() {
+            let r = screens.objectAtIndex(i).frame();
             if p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height {
                 return self.physical_rect(r);
             }
