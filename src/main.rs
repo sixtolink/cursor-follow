@@ -1,4 +1,4 @@
-// 喵随（SwallowFollow 0.2）：跟着鼠标跑的小黑猫 + 鼠标本体指示器。仅依赖 windows-sys；托盘菜单可设置；无配置文件以外的任何落盘。
+// 喵随（SwallowFollow 0.2）：跟着鼠标跑的小黑猫 + 鼠标按键指示器。仅依赖 windows-sys；托盘菜单可设置；无配置文件以外的任何落盘。
 #![windows_subsystem = "windows"]
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -38,7 +38,7 @@ static BUTTONS: AtomicU32 = AtomicU32::new(0);          // 1 L 2 R 4 M 8 X1 16 X
 static WHEEL: AtomicI32 = AtomicI32::new(0);            // >0 上滚 <0 下滚，存到期时间(ms)
 static UNTIL: [AtomicI64; 8] = [const { AtomicI64::new(0) }; 8]; // 各行为到期时间
 static START: OnceLock<Instant> = OnceLock::new();
-static mut WIN: HWND = 0; static mut PAD: HWND = 0; static mut DOT: HWND = 0; static mut HIDE_CUR: AtomicBool = AtomicBool::new(false); static mut AUTOSTART: AtomicBool = AtomicBool::new(false);
+static mut WIN: HWND = 0; static mut PAD: HWND = 0; static mut AUTOSTART: AtomicBool = AtomicBool::new(false);
 static mut EXE: Vec<u16> = Vec::new();
 
 fn now_ms() -> i64 { START.get_or_init(Instant::now).elapsed().as_millis() as i64 }
@@ -87,14 +87,6 @@ fn blit(layer: &Layer, frame: &[u8], mirror: bool) {
             out[o] = (rgba[2] * a) as u8; out[o + 1] = (rgba[1] * a) as u8; out[o + 2] = (rgba[0] * a) as u8; out[o + 3] = rgba[3] as u8; } }
 }
 
-fn draw_dot(layer: &Layer) {
-    let r = layer.w as f32 / 2.0; let out = layer.pixels();
-    for y in 0..layer.h { for x in 0..layer.w { let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
-        let (b, g, rr, a): (u8, u8, u8, u8) = if d < r * 0.42 { (236, 246, 250, 255) } else if d < r * 0.62 { (196, 226, 236, 230) } else if d < r * 0.9 { (40, 68, 92, 160) } else { (0, 0, 0, 0) };
-        let o = ((y * layer.w + x) * 4) as usize; let af = a as f32 / 255.0;
-        out[o] = (b as f32 * af) as u8; out[o + 1] = (g as f32 * af) as u8; out[o + 2] = (rr as f32 * af) as u8; out[o + 3] = a; } }
-}
-
 
 /// 任意尺寸帧（fw×fh）双线性缩放到图层并写入预乘 BGRA。
 fn blit_sized(layer: &Layer, frame: &[u8], fw: usize, fh: usize) {
@@ -139,15 +131,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 unsafe fn toggle_visible() {
     let v = !VISIBLE.load(Ordering::Relaxed); VISIBLE.store(v, Ordering::Relaxed);
-    if !v { ShowWindow(WIN, SW_HIDE); ShowWindow(PAD, SW_HIDE); ShowWindow(DOT, SW_HIDE); }
-    else { ShowWindow(WIN, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(PAD, SW_SHOWNOACTIVATE); } if HIDE_CUR.load(Ordering::Relaxed) { ShowWindow(DOT, SW_SHOWNOACTIVATE); } }
+    if !v { ShowWindow(WIN, SW_HIDE); ShowWindow(PAD, SW_HIDE); }
+    else { ShowWindow(WIN, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(PAD, SW_SHOWNOACTIVATE); } }
 }
 unsafe fn sub_item(menu: HMENU, id: usize, text: &str, checked: bool) { AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { 0 }, id, wide(text).as_ptr()); }
 unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | if VISIBLE.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_TOGGLE, wide("显示小猫（Ctrl+Alt+Shift+S）").as_ptr());
     AppendMenuW(menu, MF_STRING | if SHOW_PAD.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_PAD, wide("鼠标按键指示器（指针旁的小鼠标）").as_ptr());
-    AppendMenuW(menu, MF_STRING | if HIDE_CUR.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_HIDE, wide("隐藏系统指针").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let sm = CreatePopupMenu(); let sz = SIZE_PX.load(Ordering::Relaxed);
     for (i, s) in SIZES.iter().enumerate() { sub_item(sm, ID_SIZE0 + i, ["小", "中", "大", "特大"][i], *s == sz); }
@@ -165,11 +156,6 @@ unsafe fn show_menu(hwnd: HWND) {
     TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, hwnd, null());
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
-}
-unsafe fn set_hide_cursor(on: bool) {
-    HIDE_CUR.store(on, Ordering::Relaxed); ini_set("hidecursor", on as i32);
-    if on { let blank = blank_cursor(); for id in [IDC_ARROW, IDC_IBEAM, IDC_WAIT, IDC_CROSS, IDC_UPARROW, IDC_SIZENWSE, IDC_SIZENESW, IDC_SIZEWE, IDC_SIZENS, IDC_SIZEALL, IDC_NO, IDC_HAND, IDC_APPSTARTING, IDC_HELP] { SetSystemCursor(blank, id as usize as u32); } ShowWindow(DOT, SW_SHOWNOACTIVATE); }
-    else { SystemParametersInfoW(SPI_SETCURSORS, 0, null_mut(), SPIF_SENDCHANGE); ShowWindow(DOT, SW_HIDE); }
 }
 unsafe fn set_autostart(on: bool) {
     AUTOSTART.store(on, Ordering::Relaxed); ini_set("autostart", on as i32);
@@ -200,7 +186,6 @@ unsafe fn handle_command(id: usize) {
     match id {
         ID_TOGGLE => toggle_visible(),
         ID_PAD => { let v = !SHOW_PAD.load(Ordering::Relaxed); SHOW_PAD.store(v, Ordering::Relaxed); ini_set("mousepad", v as i32); if !v { ShowWindow(PAD, SW_HIDE); } else { ShowWindow(PAD, SW_SHOWNOACTIVATE); } }
-        ID_HIDE => set_hide_cursor(!HIDE_CUR.load(Ordering::Relaxed)),
         ID_AUTOSTART => set_autostart(!AUTOSTART.load(Ordering::Relaxed)),
         ID_RESTORE => {
             SetForegroundWindow(WIN);
@@ -266,13 +251,9 @@ fn make_icon(frame: &[u8]) -> HICON { unsafe {
     icon
 } }
 
-fn blank_cursor() -> HCURSOR { unsafe {
-    let mask = CreateBitmap(1, 1, 1, 1, [0xFFu8; 4].as_ptr() as *const c_void); let color = CreateBitmap(1, 1, 1, 32, [0u8; 4].as_ptr() as *const c_void);
-    CreateIconIndirect(&ICONINFO { fIcon: 0, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color }) } }
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") { println!("喵随 MeowFollow 0.2\n  托盘菜单：显隐、鼠标本体、隐藏系统指针、大小、速度、开机自启、恢复默认指针、退出\n  Ctrl+Alt+Shift+S 显隐；Ctrl+Alt+Shift+Q 退出"); return; }
+    if args.iter().any(|a| a == "--help" || a == "-h") { println!("喵随 MeowFollow 0.2\n  托盘菜单：显隐、鼠标按键指示器、大小、速度、开机自启、恢复默认指针、退出\n  Ctrl+Alt+Shift+S 显隐；Ctrl+Alt+Shift+Q 退出"); return; }
     let frames = parse();
     let mouse = parse_of(MOUSE);
     unsafe {
@@ -286,9 +267,8 @@ fn main() {
         let win = make_window(hinst, "MeowFollow", size0, size0);
         let pw = (64.0 * dpi).round() as i32; let ph = (96.0 * dpi).round() as i32;
         let pad = make_window(hinst, "MeowFollowPad", pw, ph);
-        let ds = (12.0 * dpi).round() as i32; let dot = make_window(hinst, "MeowFollowDot", ds, ds);
         let msgw = make_msg_window(hinst, "MeowFollowTray");
-        WIN = win; PAD = pad; DOT = dot;
+        WIN = win; PAD = pad;
         RegisterHotKey(msgw, 1, (MOD_CONTROL | MOD_ALT | MOD_SHIFT) as u32, 'S' as u32);
         RegisterHotKey(msgw, 2, (MOD_CONTROL | MOD_ALT | MOD_SHIFT) as u32, 'Q' as u32);
         let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), hinst, 0);
@@ -298,9 +278,8 @@ fn main() {
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32; nid.hWnd = msgw; nid.uID = 1; nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; nid.uCallbackMessage = WM_TRAY; nid.hIcon = hicon;
         let tip: Vec<u16> = "喵随".encode_utf16().collect(); nid.szTip[..tip.len()].copy_from_slice(&tip);
         Shell_NotifyIconW(NIM_ADD, &nid);
-        if ini_get("hidecursor", 0) != 0 || args.iter().any(|a| a == "--hide-cursor") { set_hide_cursor(true); }
                 ShowWindow(win, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(pad, SW_SHOWNOACTIVATE); }
-        let bird_layer = Layer::new(size0, size0); let pad_layer = Layer::new(pw, ph); let dot_layer = Layer::new(ds, ds);
+        let bird_layer = Layer::new(size0, size0); let pad_layer = Layer::new(pw, ph);
         thread::spawn(move || {
             let fr = &frames; let dpi = dpi; let ms = &mouse;
             let mut pad_state = 100u8; let mut pad_frame = 0usize; let mut pad_at = Instant::now(); let mut pad_last: Option<(u8, usize)> = None;
@@ -352,7 +331,6 @@ fn main() {
                             pad_last = Some((pad_state, pad_frame));
                         } else { SetWindowPos(pad, 0, pt.x + (16.0 * dpi) as i32, pt.y + (18.0 * dpi) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
                     }
-                    if HIDE_CUR.load(Ordering::Relaxed) { draw_dot(&dot_layer); dot_layer.present(dot, pt.x - ds / 2, pt.y - ds / 2); }
                 }
                 Sleep(8);
             }
@@ -362,7 +340,6 @@ fn main() {
         Shell_NotifyIconW(NIM_DELETE, &nid);
         UnregisterHotKey(msgw, 1); UnregisterHotKey(msgw, 2);
         if hook != 0 { UnhookWindowsHookEx(hook); }
-        if HIDE_CUR.load(Ordering::Relaxed) { SystemParametersInfoW(SPI_SETCURSORS, 0, null_mut(), SPIF_SENDCHANGE); }
-        DestroyWindow(win); DestroyWindow(pad); DestroyWindow(dot); DestroyWindow(msgw);
+        DestroyWindow(win); DestroyWindow(pad); DestroyWindow(msgw);
     }
 }
