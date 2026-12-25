@@ -1,32 +1,106 @@
 name: Release
 
-# 推送 v* 标签即可发版：GitHub 的 Windows 机器编译、打包、建 Release 并附上产物。
+# 推送 v* 标签即可发版：先建草稿 Release，三个平台并行编译打包上传，最后发布。
 on:
   push:
     tags: ["v*"]
 permissions:
   contents: write
 jobs:
-  build:
-    runs-on: windows-latest
+  draft:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
-      - name: Package
-        shell: pwsh
-        run: |
-          $tag = "${{ github.ref_name }}"
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\swallow-follow.exe dist\MeowFollow.exe
-          Copy-Item README.md dist\README.md
-          Copy-Item LICENSE dist\LICENSE
-          Compress-Archive -Path dist\* -DestinationPath "MeowFollow-$tag-win-x64.zip"
-          Compress-Archive -Path cursors\* -DestinationPath "Xiaoyugan-cursors-$tag.zip"
-      - name: Create release
-        shell: pwsh
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "${{ github.ref_name }}"
-          gh release create $tag "MeowFollow-$tag-win-x64.zip" "Xiaoyugan-cursors-$tag.zip" --title "喵随 $tag" --generate-notes
+          tag="${{ github.ref_name }}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "喵随 $tag" --generate-notes --draft
+
+  build:
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: win-x64 }
+          - { os: macos-latest, platform: macos-universal }
+          - { os: ubuntu-22.04, platform: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - if: matrix.os == 'ubuntu-22.04'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+      - name: Build and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          case "${{ matrix.os }}" in
+            windows-*)
+              cargo build --release --locked
+              mkdir -p dist && cp target/release/swallow-follow.exe dist/MeowFollow.exe && cp README.md README.en.md LICENSE dist/
+              (cd dist && zip -qr "../MeowFollow-$tag-win-x64.zip" .)
+              (cd cursors && zip -qr "../Xiaoyugan-cursors-$tag.zip" .)
+              ;;
+            macos-*)
+              cargo build --release --locked --target aarch64-apple-darwin
+              cargo build --release --locked --target x86_64-apple-darwin
+              mkdir -p MeowFollow.app/Contents/MacOS
+              lipo -create -output MeowFollow.app/Contents/MacOS/MeowFollow target/aarch64-apple-darwin/release/swallow-follow target/x86_64-apple-darwin/release/swallow-follow
+              cat > MeowFollow.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>CFBundleExecutable</key><string>MeowFollow</string>
+            <key>CFBundleIdentifier</key><string>com.sixtolink.MeowFollow</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>MeowFollow</string>
+            <key>CFBundleDisplayName</key><string>喵随</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>VERSION</string>
+            <key>CFBundleVersion</key><string>VERSION</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>LSUIElement</key><true/>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSAppSleepDisabled</key><true/>
+          </dict>
+          </plist>
+          PLIST
+              sed -i '' "s/VERSION/$ver/g" MeowFollow.app/Contents/Info.plist
+              # ad-hoc 签名：登录项需要稳定的代码身份；Gatekeeper 仍会拦，用户需右键「打开」。
+              codesign --force --sign - MeowFollow.app
+              ditto -c -k --keepParent MeowFollow.app "MeowFollow-$tag-macos-universal.zip"
+              ;;
+            ubuntu-*)
+              cargo build --release --locked
+              mkdir -p dist && cp target/release/swallow-follow dist/MeowFollow && cp README.md README.en.md LICENSE dist/
+              tar -czf "MeowFollow-$tag-linux-x64.tar.gz" -C dist .
+              ;;
+          esac
+          ls -la MeowFollow-$tag-* Xiaoyugan-cursors-$tag.zip 2>/dev/null || true
+      - name: Upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          assets=("MeowFollow-$tag-${{ matrix.platform }}.*")
+          if [ "${{ matrix.platform }}" = win-x64 ]; then assets+=("Xiaoyugan-cursors-$tag.zip"); fi
+          gh release upload "$tag" "${assets[@]}" --clobber
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          gh release edit "$tag" --draft=false --latest

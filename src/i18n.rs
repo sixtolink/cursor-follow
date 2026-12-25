@@ -1,16 +1,18 @@
-//! 界面语言：默认跟随 Windows 显示语言，托盘可手动切换；选择存在 ini 的 lang 键（0 跟随系统 / 1 中文 / 2 English）。
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
-use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+//! 界面语言：默认跟随系统显示语言（由平台层判定，main 把 Desktop::system_prefers_chinese 的结果传进来），托盘可手动切换；
+//! 选择存在 ini 的 lang 键（0 跟随系统 / 1 中文 / 2 English）。
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 static LANG: AtomicI32 = AtomicI32::new(0);
+static SYSTEM_ZH: AtomicBool = AtomicBool::new(false);
 static RESOLVED: AtomicI32 = AtomicI32::new(1);
 
 fn resolve() {
     let saved = LANG.load(Relaxed);
-    let zh = if saved == 1 { true } else if saved == 2 { false } else { (unsafe { GetUserDefaultUILanguage() & 0x3FF }) == 0x04 };
+    let zh = if saved == 1 { true } else if saved == 2 { false } else { SYSTEM_ZH.load(Relaxed) };
     RESOLVED.store(if zh { 1 } else { 2 }, Relaxed);
 }
-pub fn init(saved: i32) { LANG.store(saved.clamp(0, 2), Relaxed); resolve(); }
+/// `system_zh`：系统显示语言是否中文（Windows GetUserDefaultUILanguage、mac preferredLanguages、Linux LC_ALL/LANG）。
+pub fn init(saved: i32, system_zh: bool) { SYSTEM_ZH.store(system_zh, Relaxed); LANG.store(saved.clamp(0, 2), Relaxed); resolve(); }
 pub fn set(saved: i32) { LANG.store(saved.clamp(0, 2), Relaxed); resolve(); }
 pub fn current() -> i32 { LANG.load(Relaxed) }
 
@@ -34,7 +36,9 @@ pub fn speed() -> &'static str { pick("跟随速度", "Follow speed") }
 pub fn speed_name(i: usize) -> &'static str { pick_slice(&["慢", "中", "快"], &["Slow", "Normal", "Fast"], i) }
 pub fn language() -> &'static str { pick("语言", "Language") }
 pub fn lang_auto() -> &'static str { pick("跟随系统", "Follow system") }
-pub fn autostart() -> &'static str { pick("开机自启", "Start with Windows") }
+pub fn autostart() -> &'static str { pick("开机自启", "Start at login") }
+/// 平台做不到开机自启时（mac：不在 .app 包里运行；Linux：autostart 目录不可写）。
+pub fn warn_autostart() -> &'static str { pick("无法设置开机自启：请检查自启动设置是否可写（macOS 要从「应用程序」里的 MeowFollow.app 运行）。", "Could not enable start at login: check that the autostart settings are writable (on macOS, run MeowFollow.app from your Applications folder).") }
 pub fn restore() -> &'static str { pick("恢复 Windows 默认指针", "Restore Windows default pointers") }
 pub fn quit() -> &'static str { pick("退出（Ctrl+Alt+Shift+Q）", "Quit (Ctrl+Alt+Shift+Q)") }
 pub fn warn_hook() -> &'static str { pick("无法启动鼠标事件或动画计时器，已隐藏小猫。可从托盘重新显示。", "Could not start the mouse hook or animation timer; the cat is hidden. Show it again from the tray.") }
@@ -56,8 +60,10 @@ mod tests {
     use super::*;
     #[test]
     fn switches_both_ways() {
-        init(1); assert_eq!(app(), "喵随"); assert_eq!(size_name(4), "特大");
+        init(1, false); assert_eq!(app(), "喵随"); assert_eq!(size_name(4), "特大");
         set(2); assert_eq!(app(), "MeowFollow"); assert_eq!(size_name(4), "Huge"); assert_eq!(speed_name(0), "Slow");
         set(1); assert_eq!(speed_name(0), "慢");
+        init(0, true); assert_eq!(app(), "喵随");
+        init(0, false); assert_eq!(app(), "MeowFollow");
     }
 }

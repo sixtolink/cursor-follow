@@ -1,0 +1,189 @@
+name: CI
+
+# 三平台持续集成：Windows 必须一直绿；macOS / Ubuntu 随平台抽象层落地（docs/架构/平台抽象层.md §8）转绿。
+# 产物只做编译验证与手工试用，正式发版仍走 release.yml（推 v* 标签）。Linux 产物按 ubuntu-22.04（glibc 2.35）基线编译，
+# 兼容 Ubuntu 22.04+ / Debian 12+ / Fedora / Arch / openSUSE。
+# cargo 的报错靠 ::error 注解传出（日志接口要登录）：Hub 上用 .tools/ci-errors.sh 读公开的 check-runs 注解接口。
+on:
+  push:
+    branches: [main, feat/macos]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
+          cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-test.log --tests
+            exit "$status"
+          fi
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
+          cargo build --release --locked --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
+            exit "$status"
+          fi
+      - name: Publish logs to ci-logs branch
+        if: failure() || cancelled()
+        shell: bash
+        run: bash .github/scripts/publish-logs.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeowFollow-windows-x64
+          path: target/release/swallow-follow.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS (macos-latest, universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # macos-latest 是 arm64；两个目标各编一次再 lipo 合并成 universal 二进制。
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
+          cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-test.log --tests
+            exit "$status"
+          fi
+      - name: Build (aarch64)
+        shell: bash
+        run: |
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
+          cargo build --release --locked --target aarch64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
+            exit "$status"
+          fi
+      - name: Build (x86_64)
+        shell: bash
+        run: |
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
+          cargo build --release --locked --target x86_64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
+            exit "$status"
+          fi
+      - name: Package (universal binary + minimal .app bundle)
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist MeowFollow.app/Contents/MacOS
+          lipo -create -output dist/swallow-follow \
+            target/aarch64-apple-darwin/release/swallow-follow \
+            target/x86_64-apple-darwin/release/swallow-follow
+          cp dist/swallow-follow MeowFollow.app/Contents/MacOS/MeowFollow
+          cat > MeowFollow.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>CFBundleExecutable</key><string>MeowFollow</string>
+            <key>CFBundleIdentifier</key><string>com.sixtolink.MeowFollow</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>MeowFollow</string>
+            <key>CFBundleDisplayName</key><string>喵随</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>VERSION</string>
+            <key>CFBundleVersion</key><string>VERSION</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>LSUIElement</key><true/>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSAppSleepDisabled</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          sed -i '' "s/VERSION/$ver/g" MeowFollow.app/Contents/Info.plist
+          # ad-hoc 签名：SMAppService 登录项需要稳定的代码身份；Gatekeeper 仍会拦隔离包，用户需右键「打开」。
+          codesign --force --sign - MeowFollow.app
+          ditto -c -k --keepParent MeowFollow.app dist/MeowFollow-macos-universal.zip
+          lipo -info dist/swallow-follow
+      - name: Publish logs to ci-logs branch
+        if: failure() || cancelled()
+        shell: bash
+        run: bash .github/scripts/publish-logs.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeowFollow-macos-universal
+          path: dist/*
+          if-no-files-found: error
+
+  # ubuntu-22.04 = glibc 2.35 基线：产物可在 Ubuntu 22.04+ / Debian 12+ / Fedora / Arch / openSUSE 直接运行（小林 2026-12-26 定）。
+  ubuntu:
+    name: Ubuntu (ubuntu-22.04, x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      # cpal 的 ALSA 后端链接时需要 libasound（pkg-config 找）；x11rb / ksni / global-hotkey 都是纯 Rust，不需要系统库。
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
+          cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-test.log --tests
+            exit "$status"
+          fi
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
+          cargo build --release --locked --target x86_64-unknown-linux-gnu --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
+            exit "$status"
+          fi
+      # 冒烟（§8 任务 8）：Xvfb + xcompmgr 起 3 秒必须活着，第二实例必须以 0 退出（单实例守卫）。无 D-Bus 时托盘降级、热键与 ini 照常。
+      - name: Smoke (Xvfb + xcompmgr)
+        shell: bash
+        run: |
+          set -u
+          sudo apt-get install -y --no-install-recommends xvfb xcompmgr
+          xvfb-run -a -s "-screen 0 1280x1024x24+32" bash .github/scripts/xvfb-smoke.sh "$PWD/target/x86_64-unknown-linux-gnu/release/swallow-follow"
+      - name: Publish logs to ci-logs branch
+        if: failure() || cancelled()
+        shell: bash
+        run: bash .github/scripts/publish-logs.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeowFollow-linux-x64
+          path: target/x86_64-unknown-linux-gnu/release/swallow-follow
+          if-no-files-found: error
+
