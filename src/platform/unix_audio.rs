@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Sample, SampleFormat, SizedSample, StreamConfig};
+use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
 
 use super::PcmSink;
 
@@ -33,7 +33,7 @@ impl PcmSink for CpalSink {
 }
 
 /// 每个输出样本：按 step = 22050 / 设备采样率 在源样本上推进，取线性插值；源耗尽后输出静音。
-fn fill<T: SizedSample>(shared: &Shared, out: &mut [T], step: f32) {
+fn fill<T: SizedSample + FromSample<f32>>(shared: &Shared, out: &mut [T], step: f32) {
     let mut queue = shared.lock().unwrap_or_else(|p| p.into_inner());
     for slot in out.iter_mut() {
         let mut value = 0.0f32;

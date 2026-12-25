@@ -174,6 +174,8 @@ mod http_unix;
 #[cfg(not(windows))]
 mod unix_audio;
 
+// InstanceGuard 只作为 single_instance() 的返回类型出现，名字不被引用：压掉 unused-import 警告。
+#[allow(unused_imports)]
 pub use imp::{alert, confirm, desktop, open_url, pcm_sink, single_instance, InstanceGuard};
 
 /// 跨线程事件邮箱：后台线程（更新检查、热键库、托盘服务）把事件放进来，平台层在自己的事件循环里排空。
