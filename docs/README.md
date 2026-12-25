@@ -9,8 +9,8 @@
 `cargo build --release --locked` 三平台同一命令；平台依赖按 target 拆在 `Cargo.toml` 的 `[target.'cfg(target_os = …)']` 段，Windows 仍只有 `windows-sys` 一个依赖。CI（`.github/workflows/ci-multi.yml`）每次推送跑三平台：Windows `swallow-follow.exe`；macOS universal 二进制 + 最小 `MeowFollow.app`（ad-hoc 签名）；Linux 二进制按 ubuntu-22.04（glibc 2.35）基线编译。
 
 - Windows：主力机 `. .\env.ps1` 后按下面的验收命令。
-- macOS：`cargo build --release --locked`（Apple 稳定工具链即可，无系统包）；universal 包由 CI 的 `lipo` 合并产出。
-- Linux：构建需 `libasound2-dev pkg-config`；运行需 X11 会话与 `libasound2`。
+- macOS：`cargo build --release --locked`（Apple 稳定工具链即可，无系统包）；CI 产出 universal 二进制和最小 `MeowFollow.app`（ad-hoc 签名，从浏览器下载后要右键「打开」）。开机自启只在从 `MeowFollow.app` 运行时可用（裸二进制能跑但不能自启）；设置在 `~/Library/Application Support/MeowFollow/MeowFollow.ini`；热键 ⌃⌥⇧S / ⌃⌥⇧Q。做不到：替代指针、忙碌指针检测、托盘毛色（模板图）。
+- Linux：构建需 `libasound2-dev pkg-config`；运行需 X11 会话与 `libasound2`。**只支持 X11 会话**：Wayland 会话请在登录时选 Xorg（GNOME 41+ / Fedora 41+ 若没有 Xorg 会话则暂不支持）；没有合成器时启动即退出并提示，没有托盘宿主（StatusNotifierItem）时降级为只剩热键和 ini。设置在 `$XDG_CONFIG_HOME/MeowFollow/meowfollow.ini`，开机自启写 `~/.config/autostart/MeowFollow.desktop`；热键 Ctrl+Alt+Shift+S / Q。做不到：替代指针、忙碌指针、确认弹窗；菜单打开期间动画继续。
 
 ## 验收
 
