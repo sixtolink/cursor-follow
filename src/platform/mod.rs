@@ -171,6 +171,8 @@ pub mod icon;
 pub mod ini;
 #[cfg(not(windows))]
 mod http_unix;
+#[cfg(not(windows))]
+mod unix_audio;
 
 pub use imp::{alert, confirm, desktop, open_url, pcm_sink, single_instance, InstanceGuard};
 
