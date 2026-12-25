@@ -34,7 +34,7 @@ use super::icon;
 use super::unix_audio;
 use super::{ini::Ini, take_events, Desktop, Event, Flow, Frame, Hotkey, InitError, Input, MenuItem, PcmSink};
 
-/// 托盘动作的目标类：左键 → TrayClick，右键 → TrayMenu；菜单项 → Menu(tag)。
+// 托盘动作的目标类：左键 → TrayClick，右键 → TrayMenu；菜单项 → Menu(tag)。
 define_class!(
     #[unsafe(super(NSObject))]
     #[name = "MeowFollowMenuTarget"]
@@ -126,6 +126,16 @@ fn cg_image(pixels: &[u8], width: usize, height: usize, stride: usize) -> Option
     }
 }
 
+/// 模板图：裁头脸框 (11,12,74,74) → 36×36 像素 → NSImage(18pt) + setTemplate(true)，随菜单栏明暗自动反色，看不到毛色（§9）。
+fn template_image(rgba: &[u8], width: usize, mtm: MainThreadMarker) -> Option<Retained<NSImage>> {
+    let face = icon::crop(rgba, width, 36);
+    let pixels = icon::premultiplied_bgra(&face);
+    let cg = cg_image(&pixels, 36, 36, 144)?;
+    let image: Retained<NSImage> = NSImage::initWithCGImage_size(mtm.alloc::<NSImage>(), &cg, NSSize::new(18.0, 18.0));
+    image.setTemplate(true);
+    Some(image)
+}
+
 fn build_menu(mtm: MainThreadMarker, items: &[MenuItem], target: &MenuTarget) -> Retained<NSMenu> {
     // objc2 的 init 族方法是带 `this: Allocated<Self>` 的关联函数（arbitrary self types 未稳定），写成 Type::init(alloc, …)。
     let menu: Retained<NSMenu> = NSMenu::new(mtm);
@@ -161,6 +171,8 @@ fn app_support_dir() -> Option<std::path::PathBuf> {
 fn show_alert(text: &str, confirm: bool) -> bool {
     let Some(mtm) = MainThreadMarker::new() else { eprintln!("{text}"); return false; };
     let app = NSApplication::sharedApplication(mtm);
+    // macOS 14 起推荐 NSApp.activate（13 没有这个方法，LSMinimumSystemVersion 是 13.0，所以保留旧 API）。
+    #[allow(deprecated)]
     app.activateIgnoringOtherApps(true);
     let alert: Retained<NSAlert> = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(crate::i18n::app()));
@@ -326,17 +338,11 @@ impl Desktop for MacDesktop {
 
     /// 模板图：裁头脸框 (11,12,74,74) → 36×36 → NSImage(18pt) + setTemplate(true)，随菜单栏明暗自动反色，看不到毛色（§9）。
     fn set_tray_icon(&mut self, rgba: &[u8], width: u32, _height: u32) {
-        let face = icon::crop(rgba, width as usize, 36);
-        let pixels = icon::premultiplied_bgra(&face);
-        let Some(cg) = cg_image(&pixels, 36, 36, 144) else { return };
-        let image: Retained<NSImage> = NSImage::initWithCGImage_size(self.mtm.alloc::<NSImage>(), &cg, NSSize::new(18.0, 18.0));
-        image.setTemplate(true);
-        self.button.setImage(Some(&image));
+        if let Some(image) = template_image(rgba, width as usize, self.mtm) { self.button.setImage(Some(&image)); }
     }
 
-    fn set_tray_tooltip(&mut self, text: &str) { self.item.setToolTip(Some(&NSString::from_str(text))); }
+    fn set_tray_tooltip(&mut self, text: &str) { self.button.setToolTip(Some(&NSString::from_str(text))); }
 
-    fn tray_available(&self) -> bool { true }
     fn set_menu(&mut self, items: Vec<MenuItem>) { self.menu = items; }
 
     /// 按快照建 NSMenu，弹在状态栏按钮下方，阻塞到菜单关闭；选中项经 onItem: 排队，handler 返回后派发。
@@ -363,10 +369,6 @@ impl Desktop for MacDesktop {
     fn get_setting(&self, key: &str, default: i32) -> i32 { self.ini.get(key, default) }
     fn set_setting(&mut self, key: &str, value: i32) { self.ini.set(key, value); }
 
-    fn system_prefers_chinese(&self) -> bool {
-        NSLocale::preferredLanguages().firstObject().is_some_and(|lang| lang.hasPrefix(&NSString::from_str("zh")))
-    }
-
     /// 不做（macOS 不允许第三方替换全局指针，§9）。
     fn supports_pointer_replace(&self) -> bool { false }
     fn pointer_replace(&mut self, on: bool) -> bool { !on }
@@ -385,18 +387,23 @@ impl Drop for MacDesktop {
 
 // ── 工厂 ────────────────────────────────────────────────────────────
 
-/// flock 守卫：进程崩溃自动释放；锁文件会残留（无害）。
-pub struct InstanceGuard(std::fs::File);
+/// flock 守卫：进程崩溃自动释放；锁文件会残留（无害）。字段只用来持有 fd。
+pub struct InstanceGuard { _file: std::fs::File }
+
+/// 系统显示语言（i18n「跟随系统」）：NSLocale.preferredLanguages 首项以 zh 开头。
+pub fn system_prefers_chinese() -> bool {
+    NSLocale::preferredLanguages().firstObject().is_some_and(|lang| lang.hasPrefix(&NSString::from_str("zh")))
+}
 
 pub fn single_instance() -> Option<InstanceGuard> {
     let dir = app_support_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("MeowFollow.lock")).ok()?;
     let ok = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    ok.then_some(InstanceGuard(file))
+    ok.then_some(InstanceGuard { _file: file })
 }
 
-pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
+pub fn desktop(icon: &[u8], icon_width: u32, _icon_height: u32, tip: &str) -> Result<Box<dyn Desktop>, InitError> {
     let Some(mtm) = MainThreadMarker::new() else { return Err(InitError::Other("desktop() must be called on the main thread".into())) };
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // 不进 Dock、不抢焦点
@@ -431,7 +438,10 @@ pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
         button.setTarget(Some(target.as_ref()));
         button.setAction(Some(sel!(onTrayClick:)));
     }
-    let _ = item.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+    // 左右键都发 action（设计里的 button.setSendActionOn，AppKit 里实际是 cell 的 -sendActionOn:）。
+    if let Some(cell) = button.cell() { let _ = cell.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp); }
+    if let Some(image) = template_image(icon, icon_width as usize, mtm) { button.setImage(Some(&image)); }
+    button.setToolTip(Some(&NSString::from_str(tip)));
 
     // App Nap：常驻活动 + Info.plist 的 NSAppSleepDisabled 双保险（§4.3）。
     let activity = NSProcessInfo::processInfo()

@@ -51,7 +51,8 @@ cpal = "0.18"
 libc = "0.2"
 minreq = { version = "2", features = ["https", "proxy"] }
 
-# Linux(X11)：x11rb 0.13 与 global-hotkey 内部共用同一大版本；ksni 0.4 的 blocking API 让托盘服务不依赖 async 运行时。
+# Linux(X11)：x11rb 0.13 与 global-hotkey 内部共用同一大版本；ksni 0.4 的默认特性带 tokio（它的 blocking API 内部就是一个
+# tokio 当前线程运行时 block_on），所以 tokio 也在依赖树里；换 zruntime 要改 ksni 的特性集合，暂不动。
 # cpal 的 ALSA 后端链接 libasound（CI 装 libasound2-dev、pkg-config）。
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", features = ["randr", "shape", "xinput"] }

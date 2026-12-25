@@ -2,12 +2,6 @@
 //! 事件与类型、工厂函数。Windows 代码在 win.rs，macOS 在 mac.rs，Linux(X11) 在 linux.rs；
 //! `ini.rs`（mac/Linux 的 ini 读写）与 `icon.rs`（托盘头像裁切缩放）三平台共用。
 
-pub mod button {
-    pub const LEFT: u32 = 1;
-    pub const RIGHT: u32 = 2;
-    pub const MIDDLE: u32 = 4;
-}
-
 pub type MenuId = u32;
 pub type HotkeyId = u32;
 
@@ -24,7 +18,7 @@ pub struct Frame<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Input {
     pub cursor: (i32, i32), // 指针热点
-    pub buttons: u32,       // 当前按住的键，button::LEFT | RIGHT | MIDDLE
+    pub buttons: u32,       // 当前按住的键：1 左、2 右、4 中（位序与 Windows / NSEvent.pressedMouseButtons / X11 Button1/3/2 一致）
     pub pressed: u32,       // 自上次读取以来新按下的键位（边沿锁存，读后清零）
     pub wheel: i32,         // 自上次读取以来的滚轮累计：+ 向上/远离用户，- 向下/朝向用户；横滚 + 右 - 左；符号有意义，幅值无意义
 }
@@ -47,6 +41,7 @@ pub struct Hotkey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // TrayMenu 只在 Windows/mac 构造（Linux 的宿主自己弹菜单）
 pub enum Event {
     Tick,
     TrayClick,
@@ -61,6 +56,7 @@ pub enum Event {
 pub enum Flow { Continue, Exit }
 
 #[derive(Debug)]
+#[allow(dead_code)] // TrayUnavailable 只在 Windows/mac 构造（Linux 无托盘宿主是降级而不是失败）
 pub enum InitError {
     TrayUnavailable,
     Unsupported(&'static str),
@@ -123,9 +119,6 @@ pub trait Desktop {
     /// 托盘头像：128×128 直通 RGBA（canvas::finish 的输出）。平台各自经 icon.rs 裁头脸框 (11,12,74,74) 再缩放。
     fn set_tray_icon(&mut self, rgba: &[u8], width: u32, height: u32);
     fn set_tray_tooltip(&mut self, text: &str);
-    /// 托盘是否存在。Windows/mac 拿不到托盘时 desktop() 直接返回 Err(TrayUnavailable)，所以恒 true；
-    /// Linux 无 SNI 宿主时降级运行，返回 false，菜单/托盘相关调用变成空操作。
-    fn tray_available(&self) -> bool;
     /// 推菜单快照。勾选状态变了就推；Linux 会立即刷新 D-Bus 菜单，Windows/mac 只存不弹。
     fn set_menu(&mut self, items: Vec<MenuItem>);
     /// 弹出快照菜单（响应 Event::TrayMenu）。Windows/mac 阻塞到菜单关闭；选中项之后以 Event::Menu 派发。
@@ -142,7 +135,8 @@ pub trait Desktop {
     fn get_setting(&self, key: &str, default: i32) -> i32;
     fn set_setting(&mut self, key: &str, value: i32);
     /// 系统显示语言是否中文（i18n「跟随系统」）。Windows：GetUserDefaultUILanguage；mac：NSLocale.preferredLanguages；Linux：LC_ALL / LANG。
-    fn system_prefers_chinese(&self) -> bool;
+    /// 与自由函数 system_prefers_chinese() 相同：托盘不可用时（desktop() 失败）提示文案也要按系统语言，所以不依赖 Desktop。
+    fn system_prefers_chinese(&self) -> bool { system_prefers_chinese() }
 
     // ── 指针替代（Windows 独有）────────────────────────────────────────
     fn supports_pointer_replace(&self) -> bool; // Windows true；mac/Linux false
@@ -176,7 +170,14 @@ mod unix_audio;
 
 // InstanceGuard 只作为 single_instance() 的返回类型出现，名字不被引用：压掉 unused-import 警告。
 #[allow(unused_imports)]
-pub use imp::{alert, confirm, desktop, open_url, pcm_sink, single_instance, InstanceGuard};
+pub use imp::{alert, confirm, open_url, pcm_sink, single_instance, system_prefers_chinese, InstanceGuard};
+
+/// 建桌面：Windows = DPI 感知、两个窗口、托盘 NIM_ADD（带头像与提示，一次加齐）；托盘失败 → Err(TrayUnavailable)。
+/// `icon` 是 128×128 直通 RGBA（canvas::finish 的输出），平台各自裁切缩放；`tip` 是托盘提示文字。
+/// main 先用 system_prefers_chinese() 初始化 i18n 再调这里，这样 warn_tray 的文案语言正确、NIM_ADD 只做一次。
+pub fn desktop(icon: &[u8], icon_width: u32, icon_height: u32, tip: &str) -> Result<Box<dyn Desktop>, InitError> {
+    imp::desktop(icon, icon_width, icon_height, tip)
+}
 
 /// 跨线程事件邮箱：后台线程（更新检查、热键库、托盘服务）把事件放进来，平台层在自己的事件循环里排空。
 use std::sync::Mutex;

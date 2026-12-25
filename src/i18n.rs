@@ -38,7 +38,7 @@ pub fn language() -> &'static str { pick("语言", "Language") }
 pub fn lang_auto() -> &'static str { pick("跟随系统", "Follow system") }
 pub fn autostart() -> &'static str { pick("开机自启", "Start at login") }
 /// 平台做不到开机自启时（mac：不在 .app 包里运行；Linux：autostart 目录不可写）。
-pub fn warn_autostart() -> &'static str { pick("无法设置开机自启。macOS 需要把 MeowFollow.app 放进「应用程序」文件夹后再试。", "Could not enable start at login. On macOS, move MeowFollow.app into your Applications folder and try again.") }
+pub fn warn_autostart() -> &'static str { pick("无法设置开机自启：请检查自启动设置是否可写（macOS 要从「应用程序」里的 MeowFollow.app 运行）。", "Could not enable start at login: check that the autostart settings are writable (on macOS, run MeowFollow.app from your Applications folder).") }
 pub fn restore() -> &'static str { pick("恢复 Windows 默认指针", "Restore Windows default pointers") }
 pub fn quit() -> &'static str { pick("退出（Ctrl+Alt+Shift+Q）", "Quit (Ctrl+Alt+Shift+Q)") }
 pub fn warn_hook() -> &'static str { pick("无法启动鼠标事件或动画计时器，已隐藏小猫。可从托盘重新显示。", "Could not start the mouse hook or animation timer; the cat is hidden. Show it again from the tray.") }

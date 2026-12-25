@@ -96,6 +96,8 @@ struct Overlay {
     gc: u32,
     colormap: u32,
     root_size: (i32, i32, i32, i32),
+    /// RRGetMonitors 的矩形，启动时取一次（热插拔不跟踪，与 Windows 现状每次 MonitorFromPoint 不同但省掉每拍一次往返）。
+    monitors: Vec<(i32, i32, i32, i32)>,
     xi2: bool,
 }
 
@@ -127,7 +129,9 @@ impl Overlay {
         let gc = conn.generate_id().map_err(xerr)?;
         xproto::create_gc(&conn, gc, wid, &CreateGCAux::new().graphics_exposures(0u32)).map_err(xerr)?.check().map_err(xerr)?;
         conn.flush().map_err(xerr)?;
-        Ok(Overlay { conn, root, wid, gc, colormap, root_size: (0, 0, root_w as i32, root_h as i32), xi2: false })
+        let monitors = randr::get_monitors(&conn, root, true).ok().and_then(|c| c.reply().ok()).map(|r| r.monitors).unwrap_or_default().iter()
+            .map(|m| (m.x as i32, m.y as i32, m.x as i32 + m.width as i32, m.y as i32 + m.height as i32)).collect();
+        Ok(Overlay { conn, root, wid, gc, colormap, root_size: (0, 0, root_w as i32, root_h as i32), monitors, xi2: false })
     }
 
     fn xi2(&mut self) -> bool {
@@ -147,17 +151,17 @@ impl Overlay {
         xinput::xi_select_events(&self.conn, self.root, &masks).map_err(xerr)?.check().map_err(xerr)
     }
 
+    /// 每帧两个请求都不等回复（§5.3）：ConfigureWindow 把窗口改到帧大小并抬到顶层（override-redirect 窗口每帧重抬，盖过新映射的普通窗口），再 PutImage。
     fn present(&self, frame: Frame<'_>, x: i32, y: i32) -> Result<(), InitError> {
         let (w, h) = (frame.width as i32, frame.height as i32);
-        // 先把窗口改到帧大小并抬到顶层（override-redirect 窗口每帧重抬，盖过新映射的普通窗口），再 PutImage。
-        xproto::configure_window(&self.conn, self.wid, &ConfigureWindowAux::new().x(x).y(y).width(w as u32).height(h as u32).stack_mode(StackMode::ABOVE)).map_err(xerr)?.check().map_err(xerr)?;
+        xproto::configure_window(&self.conn, self.wid, &ConfigureWindowAux::new().x(x).y(y).width(w as u32).height(h as u32).stack_mode(StackMode::ABOVE)).map_err(xerr)?;
         if frame.stride == frame.width * 4 {
-            xproto::put_image(&self.conn, ImageFormat::Z_PIXMAP, self.wid, self.gc, frame.width as u16, frame.height as u16, 0, 0, 0, 32, frame.pixels).map_err(xerr)?.check().map_err(xerr)?;
+            xproto::put_image(&self.conn, ImageFormat::Z_PIXMAP, self.wid, self.gc, frame.width as u16, frame.height as u16, 0, 0, 0, 32, frame.pixels).map_err(xerr)?;
         } else {
             let row = frame.width as usize * 4;
             let mut packed = Vec::with_capacity(row * frame.height as usize);
             for r in 0..frame.height as usize { packed.extend_from_slice(&frame.pixels[r * frame.stride as usize..r * frame.stride as usize + row]); }
-            xproto::put_image(&self.conn, ImageFormat::Z_PIXMAP, self.wid, self.gc, frame.width as u16, frame.height as u16, 0, 0, 0, 32, &packed).map_err(xerr)?.check().map_err(xerr)?;
+            xproto::put_image(&self.conn, ImageFormat::Z_PIXMAP, self.wid, self.gc, frame.width as u16, frame.height as u16, 0, 0, 0, 32, &packed).map_err(xerr)?;
         }
         self.conn.flush().map_err(xerr)
     }
@@ -356,12 +360,10 @@ impl Desktop for LinuxDesktop {
     fn busy_cursor(&self) -> bool { false }
     fn scale_factor(&self) -> f32 { self.scale }
 
-    /// RRGetMonitors 里包含点的显示器矩形；找不到回退 root 整屏。
+    /// 启动时缓存的显示器矩形里包含点的那块；找不到回退 root 整屏。
     fn screen_bounds(&self, point: (i32, i32)) -> (i32, i32, i32, i32) {
-        let monitors = reply(randr::get_monitors(&self.x.conn, self.x.root, true)).ok().map(|r| r.monitors).unwrap_or_default();
-        for m in &monitors {
-            let (x, y, w, h) = (m.x as i32, m.y as i32, m.width as i32, m.height as i32);
-            if point.0 >= x && point.0 < x + w && point.1 >= y && point.1 < y + h { return (x, y, x + w, y + h); }
+        for &(x, y, right, bottom) in &self.x.monitors {
+            if point.0 >= x && point.0 < right && point.1 >= y && point.1 < bottom { return (x, y, right, bottom); }
         }
         self.x.root_size
     }
@@ -392,8 +394,6 @@ impl Desktop for LinuxDesktop {
         if let Ok(mut shared) = self.shared.lock() { shared.tip = text.to_string(); }
         self.refresh_tray();
     }
-
-    fn tray_available(&self) -> bool { self.tray.is_some() }
 
     fn set_menu(&mut self, items: Vec<MenuItem>) {
         if let Ok(mut shared) = self.shared.lock() { shared.menu = items; }
@@ -426,12 +426,6 @@ impl Desktop for LinuxDesktop {
         self.ini.set(key, value);
     }
 
-    /// LC_ALL → LANG → LANGUAGE，首个非空且以 zh 开头 → true。
-    fn system_prefers_chinese(&self) -> bool {
-        ["LC_ALL", "LANG", "LANGUAGE"].iter().filter_map(|name| std::env::var(name).ok()).find(|v| !v.trim().is_empty())
-            .is_some_and(|v| v.to_ascii_lowercase().starts_with("zh"))
-    }
-
     /// 不做（X11 指针由各窗口自己设，§9）。
     fn supports_pointer_replace(&self) -> bool { false }
     fn pointer_replace(&mut self, on: bool) -> bool { !on }
@@ -446,7 +440,13 @@ impl Drop for LinuxDesktop {
 
 // ── 工厂 ────────────────────────────────────────────────────────────
 
-pub struct InstanceGuard(std::fs::File);
+pub struct InstanceGuard { _file: std::fs::File }
+
+/// 系统显示语言（i18n「跟随系统」）：LC_ALL → LANG → LANGUAGE，首个非空且以 zh 开头 → true。
+pub fn system_prefers_chinese() -> bool {
+    ["LC_ALL", "LANG", "LANGUAGE"].iter().filter_map(|name| std::env::var(name).ok()).find(|v| !v.trim().is_empty())
+        .is_some_and(|v| v.to_ascii_lowercase().starts_with("zh"))
+}
 
 /// flock：${XDG_RUNTIME_DIR}/MeowFollow.lock，无 XDG_RUNTIME_DIR → /tmp/MeowFollow-$UID.lock。
 pub fn single_instance() -> Option<InstanceGuard> {
@@ -454,11 +454,11 @@ pub fn single_instance() -> Option<InstanceGuard> {
         .unwrap_or_else(|| std::env::temp_dir().join(format!("MeowFollow-{}.lock", unsafe { libc::getuid() })));
     let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).ok()?;
     let ok = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    ok.then_some(InstanceGuard(file))
+    ok.then_some(InstanceGuard { _file: file })
 }
 
-/// §5.2 会话检测先于一切：Wayland / 无 DISPLAY / 无合成器 → Err(Unsupported)。托盘起不来 → Ok 但 tray_available=false。
-pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
+/// §5.2 会话检测先于一切：Wayland / 无 DISPLAY / 无合成器 → Err(Unsupported)。托盘起不来 → Ok，降级运行（只剩热键 + ini）。
+pub fn desktop(icon: &[u8], icon_width: u32, _icon_height: u32, tip: &str) -> Result<Box<dyn Desktop>, InitError> {
     let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t.eq_ignore_ascii_case("wayland"));
     let has_display = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
     let has_wayland_display = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
@@ -469,7 +469,8 @@ pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
     let scale = LinuxDesktop::scale_from_resources(&x.conn, x.root);
     let volume_keys = LinuxDesktop::find_volume_keys(&x.conn);
     x.xi2();
-    let shared: Arc<Mutex<TrayShared>> = Arc::new(Mutex::new(TrayShared { icon: Vec::new(), tip: String::new(), menu: Vec::new() }));
+    let face = icon::crop(icon, icon_width as usize, 32);
+    let shared: Arc<Mutex<TrayShared>> = Arc::new(Mutex::new(TrayShared { icon: icon::argb32(&face), tip: tip.to_string(), menu: Vec::new() }));
     let tray = match (TrayState { shared: shared.clone() }).spawn() {
         Ok(handle) => Some(handle),
         Err(error) => { eprintln!("托盘不可用（无 StatusNotifierWatcher / 无 D-Bus 会话）：只剩热键和 ini。/ tray unavailable ({error}); hotkeys and ini only"); None }

@@ -34,7 +34,7 @@ static BUTTONS: AtomicU32 = AtomicU32::new(0);
 static PRESSED: AtomicU32 = AtomicU32::new(0);
 static WHEEL: AtomicI32 = AtomicI32::new(0);
 
-/// wndproc → handler 的桥：run() 进入时写入裸指针，与原 DESKTOP thread_local 同构，只在 run() 存活期有效。
+// wndproc → handler 的桥：run() 进入时写入裸指针，与原 DESKTOP thread_local 同构，只在 run() 存活期有效。
 thread_local! {
     static DESK: Cell<isize> = const { Cell::new(0) };
     static HANDLER: Cell<Option<*mut dyn FnMut(&mut dyn Desktop, Event) -> Flow>> = const { Cell::new(None) };
@@ -327,7 +327,6 @@ impl Desktop for WinDesktop {
         Shell_NotifyIconW(NIM_MODIFY, &self.nid);
     } }
 
-    fn tray_available(&self) -> bool { true }
     fn set_menu(&mut self, items: Vec<MenuItem>) { self.menu = items; }
     fn popup_menu(&mut self) { self.popup(); }
 
@@ -346,7 +345,6 @@ impl Desktop for WinDesktop {
     fn set_autostart(&mut self, on: bool) -> bool { unsafe { set_autostart(&self.exepath, on) } }
     fn get_setting(&self, key: &str, default: i32) -> i32 { ini_get(&self.exepath, key, default) }
     fn set_setting(&mut self, key: &str, value: i32) { ini_set(&self.exepath, key, value); }
-    fn system_prefers_chinese(&self) -> bool { unsafe { (GetUserDefaultUILanguage() & 0x3FF) == 0x04 } }
 
     fn supports_pointer_replace(&self) -> bool { true }
     fn pointer_replace(&mut self, on: bool) -> bool { self.pointer.set(on) }
@@ -468,9 +466,12 @@ pub fn single_instance() -> Option<InstanceGuard> {
     }
 }
 
-/// 现状 main() 的事：DPI 感知、两个窗口、托盘 NIM_ADD（头像与提示随后由 set_tray_icon / set_tray_tooltip 补上）。
+/// 系统显示语言（i18n「跟随系统」）：GetUserDefaultUILanguage 的主语言是中文。
+pub fn system_prefers_chinese() -> bool { unsafe { (GetUserDefaultUILanguage() & 0x3FF) == 0x04 } }
+
+/// 现状 main() 的事：DPI 感知、两个窗口、托盘 NIM_ADD（NIF_ICON | NIF_MESSAGE | NIF_TIP 一次加齐，头像与提示由调用方传入）。
 /// 托盘失败 → Err(TrayUnavailable)，调用方提示 warn_tray 后退出。
-pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
+pub fn desktop(icon: &[u8], icon_width: u32, icon_height: u32, tip: &str) -> Result<Box<dyn Desktop>, InitError> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let Ok(exepath) = std::env::current_exe() else { return Err(InitError::Other("cannot resolve the executable path".into())) };
@@ -485,9 +486,13 @@ pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
         }
         WIN.store(win, Relaxed);
         MSGW.store(msgw, Relaxed);
+        let hicon = make_icon(icon, icon_width as usize, icon_height as usize);
+        let tip: Vec<u16> = tip.encode_utf16().take(127).collect();
         let mut nid: NOTIFYICONDATAW = zeroed();
-        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32; nid.hWnd = msgw; nid.uID = 1; nid.uFlags = NIF_MESSAGE; nid.uCallbackMessage = WM_TRAY;
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32; nid.hWnd = msgw; nid.uID = 1; nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; nid.uCallbackMessage = WM_TRAY; nid.hIcon = hicon;
+        nid.szTip[..tip.len()].copy_from_slice(&tip);
         if Shell_NotifyIconW(NIM_ADD, &nid) == 0 {
+            if hicon != 0 { DestroyIcon(hicon); }
             DestroyWindow(win); DestroyWindow(msgw);
             return Err(InitError::TrayUnavailable);
         }

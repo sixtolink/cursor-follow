@@ -424,9 +424,12 @@ impl App {
         self.last_yaw = yaw;
         self.last_pad = pad_idx;
         if !self.was_visible && self.sync.live {
+            let stamp = (VISIBLE.load(Relaxed), REPLACE.load(Relaxed));
             let warning = sync_state(d, &mut self.audio, &mut self.sync, true);
             warn(warning);
             self.was_visible = true;
+            // tick 里的 sync 可能把 VISIBLE / REPLACE 翻掉（钩子起不来、指针切换失败）：菜单快照要跟上，否则下次右键还是旧的勾。
+            if (VISIBLE.load(Relaxed), REPLACE.load(Relaxed)) != stamp { d.set_menu(menu_model()); }
         }
         Flow::Continue
     }
@@ -445,15 +448,19 @@ fn main() {
         _ => {}
     }
     let Some(_instance) = platform::single_instance() else { return };
-    let mut desktop = match platform::desktop() {
+    // 先按系统语言初始化文案：托盘不可用的提示和首次 NIM_ADD 的 tip 都要用它；ini 里的 lang 读到后再覆盖一次。
+    i18n::init(0, platform::system_prefers_chinese());
+    let mut desktop = match platform::desktop(&tray_frame(), SPR as u32, SPR as u32, i18n::app()) {
         Ok(d) => d,
         Err(platform::InitError::TrayUnavailable) => { platform::alert(i18n::warn_tray()); return; } // 现状
-        Err(e) => { eprintln!("{e}"); std::process::exit(1); } // Wayland / 无合成器 / 无 DISPLAY / 尚未移植
+        Err(e) => { eprintln!("{e}"); std::process::exit(1); } // Wayland / 无合成器 / 无 DISPLAY
     };
     load_settings(&mut *desktop);
+    let tip_before = i18n::app();
     i18n::init(LANG.load(Relaxed), desktop.system_prefers_chinese());
-    desktop.set_tray_icon(&tray_frame(), SPR as u32, SPR as u32);
-    desktop.set_tray_tooltip(i18n::app());
+    // 托盘头像和提示已经随 NIM_ADD 加齐，只有 ini 里的花色 / 语言与默认不同时才改一次。
+    if COAT.load(Relaxed) != 0 { desktop.set_tray_icon(&tray_frame(), SPR as u32, SPR as u32); }
+    if i18n::app() != tip_before { desktop.set_tray_tooltip(i18n::app()); }
     desktop.set_menu(menu_model());
     register_hotkeys(&mut *desktop);
     let mut app = App::new(&*desktop);
