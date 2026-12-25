@@ -153,6 +153,7 @@ impl Follow {
 mod tests {
     use super::*;
 
+    #[test]
     fn tracking_stops_without_drift_and_respects_negative_monitor_origins() {
         let mut cat = Follow::default();
         let screen = (-1920, -200, 0, 880);

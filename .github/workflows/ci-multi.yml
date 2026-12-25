@@ -3,6 +3,7 @@ name: CI
 # 三平台持续集成：Windows 必须一直绿；macOS / Ubuntu 随平台抽象层落地（docs/架构/平台抽象层.md §8）转绿。
 # 产物只做编译验证与手工试用，正式发版仍走 release.yml（推 v* 标签）。Linux 产物按 ubuntu-22.04（glibc 2.35）基线编译，
 # 兼容 Ubuntu 22.04+ / Debian 12+ / Fedora / Arch / openSUSE。
+# cargo 的报错靠 ::error 注解传出（日志接口要登录）：Hub 上用 .tools/ci-errors.sh 读公开的 check-runs 注解接口。
 on:
   push:
     branches: [main, feat/macos]
@@ -21,8 +22,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked
-      - run: cargo build --release --locked
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" - <<'PY'
+            import re
+            for line in open('cargo-test.log', encoding='utf-8', errors='replace'):
+                line = line.rstrip()
+                m = re.match(r'^(.+?):(\d+):(\d+): (error|warning): (.*)$', line.strip())
+                if m and m.group(4) == 'error':
+                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(5)[:300]}")
+                elif line.startswith('error:') or line.startswith('error['):
+                    print(f"::error::{line.strip()[:300]}")
+                elif line.startswith('test ') and line.endswith('FAILED'):
+                    print(f"::error file=Cargo.toml::{line.strip()}")
+                elif 'panicked at' in line:
+                    print(f"::error::{line.strip()[:300]}")
+            PY
+            exit "$status"
+          fi
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" - <<'PY'
+            import re
+            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
+                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
+                if m:
+                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
+                elif line.startswith('error:') or line.startswith('error['):
+                    print(f"::error::{line.strip()[:300]}")
+            PY
+            exit "$status"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: MeowFollow-windows-x64
@@ -38,9 +80,68 @@ jobs:
         with:
           # macos-latest 是 arm64；两个目标各编一次再 lipo 合并成 universal 二进制。
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - run: cargo test --locked
-      - run: cargo build --release --locked --target aarch64-apple-darwin
-      - run: cargo build --release --locked --target x86_64-apple-darwin
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" - <<'PY'
+            import re
+            for line in open('cargo-test.log', encoding='utf-8', errors='replace'):
+                line = line.rstrip()
+                m = re.match(r'^(.+?):(\d+):(\d+): (error|warning): (.*)$', line.strip())
+                if m and m.group(4) == 'error':
+                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(5)[:300]}")
+                elif line.startswith('error:') or line.startswith('error['):
+                    print(f"::error::{line.strip()[:300]}")
+                elif line.startswith('test ') and line.endswith('FAILED'):
+                    print(f"::error file=Cargo.toml::{line.strip()}")
+                elif 'panicked at' in line:
+                    print(f"::error::{line.strip()[:300]}")
+            PY
+            exit "$status"
+          fi
+      - name: Build (aarch64)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked --target aarch64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" - <<'PY'
+            import re
+            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
+                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
+                if m:
+                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
+                elif line.startswith('error:') or line.startswith('error['):
+                    print(f"::error::{line.strip()[:300]}")
+            PY
+            exit "$status"
+          fi
+      - name: Build (x86_64)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked --target x86_64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" - <<'PY'
+            import re
+            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
+                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
+                if m:
+                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
+                elif line.startswith('error:') or line.startswith('error['):
+                    print(f"::error::{line.strip()[:300]}")
+            PY
+            exit "$status"
+          fi
       - name: Package (universal binary + minimal .app bundle)
         run: |
           set -euo pipefail
@@ -93,10 +194,52 @@ jobs:
           targets: x86_64-unknown-linux-gnu
       # cpal 的 ALSA 后端链接时需要 libasound（pkg-config 找）；x11rb / ksni / global-hotkey 都是纯 Rust，不需要系统库。
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
-      - run: cargo test --locked
-      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" - <<'PY'
+            import re
+            for line in open('cargo-test.log', encoding='utf-8', errors='replace'):
+                line = line.rstrip()
+                m = re.match(r'^(.+?):(\d+):(\d+): (error|warning): (.*)$', line.strip())
+                if m and m.group(4) == 'error':
+                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(5)[:300]}")
+                elif line.startswith('error:') or line.startswith('error['):
+                    print(f"::error::{line.strip()[:300]}")
+                elif line.startswith('test ') and line.endswith('FAILED'):
+                    print(f"::error file=Cargo.toml::{line.strip()}")
+                elif 'panicked at' in line:
+                    print(f"::error::{line.strip()[:300]}")
+            PY
+            exit "$status"
+          fi
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --locked --target x86_64-unknown-linux-gnu --message-format=short 2>&1 | tee cargo-build.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" != "0" ]; then
+            PY=$(command -v python3 || command -v python)
+            "$PY" - <<'PY'
+            import re
+            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
+                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
+                if m:
+                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
+                elif line.startswith('error:') or line.startswith('error['):
+                    print(f"::error::{line.strip()[:300]}")
+            PY
+            exit "$status"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: MeowFollow-linux-x64
           path: target/x86_64-unknown-linux-gnu/release/swallow-follow
           if-no-files-found: error
+

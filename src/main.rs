@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn menu_model_hides_windows_only_items_off_windows() {
-        let ids = |items: &[MenuItem]| -> Vec<MenuId> {
+        fn ids(items: &[MenuItem]) -> Vec<MenuId> {
             let mut out = Vec::new();
             for it in items {
                 match it {
@@ -545,7 +545,7 @@ mod tests {
                 }
             }
             out
-        };
+        }
         SUPPORTS_POINTER_REPLACE.store(false, Relaxed);
         let all = ids(&menu_model());
         assert!(!all.contains(&ID_POINTER) && !all.contains(&ID_RESTORE));
