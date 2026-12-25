@@ -20,6 +20,7 @@ use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 static SPRITES: &[u8] = include_bytes!("../sprites/sprites.bin");
+static MOUSE: &[u8] = include_bytes!("../sprites/mouse.bin");
 const SPR: i32 = 128;
 const FACE: (f32, f32) = (20.0, 52.0); // 猫脸（鼻子）在精灵中的位置
 const STATE_FPS: [f32; 8] = [8.0, 16.0, 16.0, 10.0, 16.0, 10.0, 10.0, 8.0];
@@ -50,12 +51,13 @@ fn ini_get(key: &str, def: i32) -> i32 {
 fn ini_set(key: &str, val: i32) { unsafe { WritePrivateProfileStringW(wide("cat").as_ptr(), wide(key).as_ptr(), wide(&val.to_string()).as_ptr(), ini_path().as_ptr()); } }
 
 struct Frames { state: Vec<u8>, data: Vec<&'static [u8]> }
-fn parse() -> Frames {
-    assert_eq!(&SPRITES[0..4], b"SWAL");
-    let n = u32::from_le_bytes(SPRITES[4..8].try_into().unwrap()) as usize;
+fn parse() -> Frames { parse_of(SPRITES) }
+fn parse_of(B: &'static [u8]) -> Frames {
+    assert_eq!(&B[0..4], b"SWAL");
+    let n = u32::from_le_bytes(B[4..8].try_into().unwrap()) as usize;
     let mut p = 8; let mut state = Vec::new(); let mut data = Vec::new();
-    for _ in 0..n { let st = SPRITES[p]; let w = u16::from_le_bytes(SPRITES[p + 1..p + 3].try_into().unwrap()) as usize; let h = u16::from_le_bytes(SPRITES[p + 3..p + 5].try_into().unwrap()) as usize;
-        p += 5; let len = w * h * 4; state.push(st); data.push(&SPRITES[p..p + len]); p += len; }
+    for _ in 0..n { let st = B[p]; let w = u16::from_le_bytes(B[p + 1..p + 3].try_into().unwrap()) as usize; let h = u16::from_le_bytes(B[p + 3..p + 5].try_into().unwrap()) as usize;
+        p += 5; let len = w * h * 4; state.push(st); data.push(&B[p..p + len]); p += len; }
     Frames { state, data }
 }
 struct Layer { hdc: HDC, bmp: HBITMAP, bits: *mut u8, w: i32, h: i32 }
@@ -85,49 +87,26 @@ fn blit(layer: &Layer, frame: &[u8], mirror: bool) {
             out[o] = (rgba[2] * a) as u8; out[o + 1] = (rgba[1] * a) as u8; out[o + 2] = (rgba[0] * a) as u8; out[o + 3] = rgba[3] as u8; } }
 }
 
-/// 鼠标本体：40×64 的鼠标简图，按键实时点亮。
-fn draw_pad(layer: &Layer, buttons: u32, wheel: i32) {
-    let (w, h) = (layer.w as f32, layer.h as f32); let cx = w / 2.0; let cy = h / 2.0;
-    let rx = w / 2.0 - 3.0; let ry = h / 2.0 - 3.0;
-    let pressed_any = buttons != 0 || wheel != 0;
-    let base_a: f32 = if pressed_any { 235.0 } else { 120.0 };
-    let out = layer.pixels();
-    for y in 0..layer.h as usize { for x in 0..layer.w as usize {
-        let fx = x as f32 + 0.5; let fy = y as f32 + 0.5;
-        let nx = (fx - cx) / rx; let ny = (fy - cy) / ry; let inside = nx * nx + ny * ny <= 1.0;
-        let mut color: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
-        if inside {
-            let edge = nx * nx + ny * ny > 0.86;
-            let top = fy < cy - 4.0; let left = fx < cx;
-            let hit = if top && left { 1 } else if top && !left { 2 } else { 0 };
-            let is_wheel = (fx - cx).abs() < 4.0 && fy > cy - 22.0 && fy < cy - 4.0;
-            let mut c = [34.0, 48.0, 66.0, base_a];
-            if edge { c = [238.0, 240.0, 244.0, base_a.min(200.0)]; }
-            if is_wheel && buttons & 4 == 0 { c = [90.0, 110.0, 136.0, base_a]; }
-            if (hit == 1 && buttons & 1 != 0) || (hit == 2 && buttons & 2 != 0) || (is_wheel && buttons & 4 != 0) { c = [214.0, 80.0, 70.0, 255.0]; }
-            color = c;
-        }
-        // 侧键：左侧外沿两个小胶囊
-        for (bit, yc) in [(8u32, cy - 16.0), (16u32, cy + 2.0)] {
-            let dx = (fx - (cx - rx + 1.0)) / 4.5; let dy = (fy - yc) / 7.0;
-            if dx * dx + dy * dy <= 1.0 { color = if buttons & bit != 0 { [214.0, 80.0, 70.0, 255.0] } else { [90.0, 110.0, 136.0, base_a] }; }
-        }
-        // 滚轮方向箭头
-        if wheel != 0 {
-            let dir = if wheel > 0 { -1.0 } else { 1.0 }; let ax = cx + 11.0; let ay = cy - 13.0 + dir * 4.0;
-            let dxx = (fx - ax).abs(); let dyy = (fy - ay) * dir;
-            if dyy >= -1.0 && dyy <= 7.0 && dxx <= (7.0 - dyy) / 2.0 { color = [196.0, 226.0, 236.0, 255.0]; }
-        }
-        let o = (y * layer.w as usize + x) * 4; let a = color[3] / 255.0;
-        out[o] = (color[2] * a) as u8; out[o + 1] = (color[1] * a) as u8; out[o + 2] = (color[0] * a) as u8; out[o + 3] = color[3] as u8;
-    } }
-}
 fn draw_dot(layer: &Layer) {
     let r = layer.w as f32 / 2.0; let out = layer.pixels();
     for y in 0..layer.h { for x in 0..layer.w { let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
         let (b, g, rr, a): (u8, u8, u8, u8) = if d < r * 0.42 { (236, 246, 250, 255) } else if d < r * 0.62 { (196, 226, 236, 230) } else if d < r * 0.9 { (40, 68, 92, 160) } else { (0, 0, 0, 0) };
         let o = ((y * layer.w + x) * 4) as usize; let af = a as f32 / 255.0;
         out[o] = (b as f32 * af) as u8; out[o + 1] = (g as f32 * af) as u8; out[o + 2] = (rr as f32 * af) as u8; out[o + 3] = a; } }
+}
+
+
+/// 任意尺寸帧（fw×fh）双线性缩放到图层并写入预乘 BGRA。
+fn blit_sized(layer: &Layer, frame: &[u8], fw: usize, fh: usize) {
+    let (w, h) = (layer.w as usize, layer.h as usize); let sx = fw as f32 / w as f32; let sy = fh as f32 / h as f32;
+    let out = layer.pixels();
+    let px = |x: usize, y: usize, c: usize| -> f32 { frame[(y * fw + x) * 4 + c] as f32 };
+    for y in 0..h { let syy = ((y as f32 + 0.5) * sy - 0.5).clamp(0.0, (fh - 1) as f32); let y0 = syy.floor() as usize; let y1 = (y0 + 1).min(fh - 1); let fy = syy - y0 as f32;
+        for x in 0..w { let sxx = ((x as f32 + 0.5) * sx - 0.5).clamp(0.0, (fw - 1) as f32); let x0 = sxx.floor() as usize; let x1 = (x0 + 1).min(fw - 1); let fx = sxx - x0 as f32;
+            let mut rgba = [0f32; 4];
+            for (xx, yy, wg) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)] { for c in 0..4 { rgba[c] += px(xx, yy, c) * wg; } }
+            let a = rgba[3] / 255.0; let o = (y * w + x) * 4;
+            out[o] = (rgba[2] * a) as u8; out[o + 1] = (rgba[1] * a) as u8; out[o + 2] = (rgba[0] * a) as u8; out[o + 3] = rgba[3] as u8; } }
 }
 
 fn make_window(hinst: HINSTANCE, class: &str, w: i32, h: i32) -> HWND { unsafe {
@@ -161,11 +140,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 unsafe fn toggle_visible() {
     let v = !VISIBLE.load(Ordering::Relaxed); VISIBLE.store(v, Ordering::Relaxed);
     if !v { ShowWindow(WIN, SW_HIDE); ShowWindow(PAD, SW_HIDE); ShowWindow(DOT, SW_HIDE); }
+    else { ShowWindow(WIN, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(PAD, SW_SHOWNOACTIVATE); } if HIDE_CUR.load(Ordering::Relaxed) { ShowWindow(DOT, SW_SHOWNOACTIVATE); } }
 }
 unsafe fn sub_item(menu: HMENU, id: usize, text: &str, checked: bool) { AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { 0 }, id, wide(text).as_ptr()); }
 unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, ID_TOGGLE, wide("显示小猫（Ctrl+Alt+Shift+S）").as_ptr());
+    AppendMenuW(menu, MF_STRING | if VISIBLE.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_TOGGLE, wide("显示小猫（Ctrl+Alt+Shift+S）").as_ptr());
     AppendMenuW(menu, MF_STRING | MF_CHECKED, ID_PAD, wide("鼠标本体指示器").as_ptr());
     AppendMenuW(menu, MF_STRING | if HIDE_CUR.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_HIDE, wide("隐藏系统指针").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -219,7 +199,7 @@ unsafe fn restore_default_cursors() {
 unsafe fn handle_command(id: usize) {
     match id {
         ID_TOGGLE => toggle_visible(),
-        ID_PAD => { let v = !SHOW_PAD.load(Ordering::Relaxed); SHOW_PAD.store(v, Ordering::Relaxed); ini_set("mousepad", v as i32); if !v { ShowWindow(PAD, SW_HIDE); } }
+        ID_PAD => { let v = !SHOW_PAD.load(Ordering::Relaxed); SHOW_PAD.store(v, Ordering::Relaxed); ini_set("mousepad", v as i32); if !v { ShowWindow(PAD, SW_HIDE); } else { ShowWindow(PAD, SW_SHOWNOACTIVATE); } }
         ID_HIDE => set_hide_cursor(!HIDE_CUR.load(Ordering::Relaxed)),
         ID_AUTOSTART => set_autostart(!AUTOSTART.load(Ordering::Relaxed)),
         ID_RESTORE => {
@@ -294,6 +274,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--help" || a == "-h") { println!("喵随 MeowFollow 0.2\n  托盘菜单：显隐、鼠标本体、隐藏系统指针、大小、速度、开机自启、恢复默认指针、退出\n  Ctrl+Alt+Shift+S 显隐；Ctrl+Alt+Shift+Q 退出"); return; }
     let frames = parse();
+    let mouse = parse_of(MOUSE);
     unsafe {
         START.get_or_init(Instant::now);
         let hinst = GetModuleHandleW(null());
@@ -303,7 +284,7 @@ fn main() {
         SHOW_PAD.store(ini_get("mousepad", 1) != 0, Ordering::Relaxed); AUTOSTART.store(ini_get("autostart", 0) != 0, Ordering::Relaxed);
         let size0 = (SIZE_PX.load(Ordering::Relaxed) as f32 * dpi).round() as i32;
         let win = make_window(hinst, "MeowFollow", size0, size0);
-        let pw = (40.0 * dpi).round() as i32; let ph = (64.0 * dpi).round() as i32;
+        let pw = (64.0 * dpi).round() as i32; let ph = (96.0 * dpi).round() as i32;
         let pad = make_window(hinst, "MeowFollowPad", pw, ph);
         let ds = (12.0 * dpi).round() as i32; let dot = make_window(hinst, "MeowFollowDot", ds, ds);
         let msgw = make_msg_window(hinst, "MeowFollowTray");
@@ -321,11 +302,12 @@ fn main() {
                 ShowWindow(win, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(pad, SW_SHOWNOACTIVATE); }
         let bird_layer = Layer::new(size0, size0); let pad_layer = Layer::new(pw, ph); let dot_layer = Layer::new(ds, ds);
         thread::spawn(move || {
-            let fr = &frames; let dpi = dpi;
+            let fr = &frames; let dpi = dpi; let ms = &mouse;
+            let mut pad_state = 100u8; let mut pad_frame = 0usize; let mut pad_at = Instant::now(); let mut pad_last: Option<(u8, usize)> = None;
             let mut layer = bird_layer; let mut cur_size = size0;
             let mut pos = (0f32, 0f32); let mut have = false;
             let mut facing_right = false; let mut state = 0u8; let mut frame = 0usize; let mut last_frame_at = Instant::now();
-            let mut last_presented: Option<(usize, bool)> = None; let mut last_pad: Option<(u32, i32)> = None;
+            let mut last_presented: Option<(usize, bool)> = None;
             loop {
                 if QUIT.load(Ordering::Relaxed) { break }
                 let want = (SIZE_PX.load(Ordering::Relaxed) as f32 * dpi).round() as i32;
@@ -354,12 +336,21 @@ fn main() {
                         let idx = fr.state.iter().enumerate().filter(|(_, s)| **s == state).nth(frame).map(|(i, _)| i).unwrap_or(0);
                         blit(&layer, fr.data[idx], facing_right); layer.present(win, x, y); last_presented = Some((frame, facing_right));
                     } else { SetWindowPos(win, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
-                    // 鼠标本体
-                    let w = WHEEL.load(Ordering::Relaxed); let wheel = if w > 0 && w as i64 > t { 1 } else if w < 0 && -(w as i64) > t { -1 } else { 0 };
-                    let b = BUTTONS.load(Ordering::Relaxed);
+                    // 鼠标本体（精灵）：滚轮 > 按键 > 空闲；按住停在末帧，空闲/滚轮循环
+                    let wv = WHEEL.load(Ordering::Relaxed); let b = BUTTONS.load(Ordering::Relaxed);
+                    let wheel_now: u8 = if wv > 0 && wv as i64 > t { 106 } else if wv < 0 && -(wv as i64) > t { 107 } else { 0 };
+                    let ps: u8 = if wheel_now != 0 { wheel_now } else if b & 1 != 0 { 101 } else if b & 2 != 0 { 102 } else if b & 4 != 0 { 103 } else if b & 8 != 0 { 104 } else if b & 16 != 0 { 105 } else { 100 };
+                    if ps != pad_state { pad_state = ps; pad_frame = 0; pad_at = Instant::now(); }
+                    let pcnt = ms.state.iter().filter(|s| **s == pad_state).count();
+                    let pfps = if pad_state == 100 { 5.0 } else { 16.0 };
+                    if pad_at.elapsed().as_secs_f32() * 1000.0 >= 1000.0 / pfps { pad_frame += 1; pad_at = Instant::now(); if pad_frame >= pcnt { pad_frame = if pad_state >= 101 && pad_state <= 105 { pcnt - 1 } else { 0 }; } }
                     if SHOW_PAD.load(Ordering::Relaxed) {
-                        if last_pad != Some((b, wheel)) { draw_pad(&pad_layer, b, wheel); last_pad = Some((b, wheel)); }
-                        pad_layer.present(pad, pt.x + (16.0 * dpi) as i32, pt.y + (18.0 * dpi) as i32);
+                        if pad_last != Some((pad_state, pad_frame)) {
+                            let idx = ms.state.iter().enumerate().filter(|(_, s)| **s == pad_state).nth(pad_frame).map(|(i, _)| i).unwrap_or(0);
+                            blit_sized(&pad_layer, ms.data[idx], 64, 96);
+                            pad_layer.present(pad, pt.x + (16.0 * dpi) as i32, pt.y + (18.0 * dpi) as i32);
+                            pad_last = Some((pad_state, pad_frame));
+                        } else { SetWindowPos(pad, 0, pt.x + (16.0 * dpi) as i32, pt.y + (18.0 * dpi) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
                     }
                     if HIDE_CUR.load(Ordering::Relaxed) { draw_dot(&dot_layer); dot_layer.present(dot, pt.x - ds / 2, pt.y - ds / 2); }
                 }
