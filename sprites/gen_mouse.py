@@ -1,9 +1,9 @@
-"""喵随 · 鼠标本体精灵生成器。输出 mouse.bin（SWAL）、mouse_preview.png。
+"""喵随 · 鼠标本体精灵生成器（ComfyUI 概念图配色）。输出 mouse.bin（SWAL）、mouse_preview.png。
 状态（帧数）：100 空闲 6 / 101 左键 6 / 102 右键 6 / 103 中键 6 /
 104 侧键X1 6 / 105 侧键X2 6 / 106 滚轮上 5 / 107 滚轮下 5。
 画布 64×96，鼠标竖放、正面朝上，整只鼠标居中留 4px 边。
-空闲帧整体 alpha 120；按键/滚轮帧 alpha 255。按键色为朱砂，和猫的墨黑、白描边、
-暖粉小细节同一套语言。
+空闲帧整体 alpha 120；按键/滚轮帧 alpha 255。深灰黑毛色 + 深色线稿，
+侧键用猫的粉内耳色，滚轮和箭头用琥珀黄瞳色；亮键仍为朱砂。
 """
 import os, struct, math, io
 from PIL import Image, ImageDraw, ImageFilter, ImageChops, ImageFont
@@ -14,24 +14,24 @@ W, H, SS = 64, 96, 4
 NW, NH = W * SS, H * SS
 
 # —— 颜色（与 gen_sprites.py 的猫同一套底料）——
-FUR_TOP = (39, 43, 56)
-FUR_MID = (24, 27, 37)
-FUR_BOT = (10, 11, 16)
-OUTLINE = (252, 250, 243, 255)
-SHADOW = (10, 14, 20, 255)
-BTN_TOP = (66, 73, 94)
-BTN_MID = (48, 54, 71)
-BTN_BOT = (32, 35, 49)
-SEAM = (8, 10, 16, 255)
-HILITE = (94, 101, 123)
+FUR_TOP = (104, 104, 111, 255)
+FUR_MID = (86, 86, 92, 255)
+FUR_BOT = (65, 65, 70, 255)
+OUTLINE = (35, 36, 38, 255)
+SHADOW = (14, 15, 18, 255)
+BTN_TOP = (121, 121, 128, 255)
+BTN_MID = (100, 100, 107, 255)
+BTN_BOT = (72, 72, 78, 255)
+SEAM = (30, 31, 34, 255)
+HILITE = (140, 140, 148)
 CINNABAR_HI = (239, 117, 82)
 CINNABAR = (212, 77, 57)
 CINNABAR_LO = (157, 44, 34)
-ROSE = (184, 118, 132)
-WHEEL_TOP = (126, 133, 153)
-WHEEL_MID = (90, 96, 115)
-WHEEL_BOT = (53, 58, 76)
-ARROW = (236, 246, 250, 255)  # 湖光点的冷白
+ROSE = (242, 172, 181, 255)
+WHEEL_TOP = (163, 163, 171, 255)
+WHEEL_MID = (118, 118, 126, 255)
+WHEEL_BOT = (74, 74, 82, 255)
+ARROW = (249, 222, 143, 255)  # 猫的琥珀黄瞳色
 IDLE_ALPHA = 120
 
 
@@ -132,8 +132,8 @@ def build_frame(state, k, n):
         rrect(tm, x0 + shift, y0 + 0.0, x1 + shift, y1, r)
         tab_masks.append(tm)
         sil = ImageChops.lighter(sil, tm)
-    # 白边和柔和投影
-    dil = dilate(sil, 2.35)
+    # 深色线稿和柔和投影
+    dil = dilate(sil, 2.7)
     L = Image.new('RGBA', (NW, NH), (0, 0, 0, 0))
     sa = dil.filter(ImageFilter.GaussianBlur(1.0 * SS))
     sh = Image.new('RGBA', (NW, NH), SHADOW)
@@ -160,11 +160,11 @@ def build_frame(state, k, n):
         if active:
             grad = vgrad(TABS[i][1], TABS[i][3], [(0.0, CINNABAR_HI), (0.45, CINNABAR), (1.0, CINNABAR_LO)])
         else:
-            grad = vgrad(TABS[i][1], TABS[i][3], [(0.0, (83, 90, 112)), (0.55, BTN_MID), (1.0, (32, 36, 50))])
+            grad = vgrad(TABS[i][1], TABS[i][3], [(0.0, (250, 188, 196)), (0.55, ROSE), (1.0, (198, 124, 140))])
         paint(L, tm, grad)
         hi = blank()
         ellipse(hi, 10.2, TABS[i][1] + 2.6, 2.2, 1.6)
-        soft(L, hi, (200, 208, 227), 0.22, 0.8, tm)
+        soft(L, hi, (255, 224, 229), 0.25, 0.8, tm)
 
     # 上半按键壳：内缩 2.2px 的壳面，到横缝为止
     inset = blank()
@@ -187,7 +187,7 @@ def build_frame(state, k, n):
         # 壳面的顶部柔光
         hi = blank()
         ellipse(hi, 22.0 if pm is left_mask else 42.0, 18.5, 7.5, 4.2)
-        soft(L, hi, (200, 208, 228), 0.20, 1.6, pm)
+        soft(L, hi, (236, 236, 242), 0.20, 1.6, pm)
 
     # 中缝、横缝
     seam_layer = Image.new('RGBA', (NW, NH), (0, 0, 0, 0))
@@ -221,7 +221,7 @@ def build_frame(state, k, n):
         rd = ImageDraw.Draw(rl)
         for yy in (22.3, 26.4, 30.5):
             rd.line([(round(sc(29.2)), round(sc(yy))), (round(sc(34.8)), round(sc(yy)))],
-                    fill=(180, 187, 205, 130), width=max(1, round(sc(0.95))))
+                    fill=(249, 216, 130, 170), width=max(1, round(sc(0.95))))
         # 只留在滚轮内
         rl.putalpha(ImageChops.multiply(rl.getchannel('A'), wm))
         L.alpha_composite(rl)
@@ -252,7 +252,7 @@ def build_frame(state, k, n):
     # 猫爪印：和猫的腮红/肉垫同一套暖粉
     paw = Image.new('RGBA', (NW, NH), (0, 0, 0, 0))
     pd = ImageDraw.Draw(paw)
-    pc = ROSE + (196,)
+    pc = ROSE[:3] + (226,)
     def pe(cx, cy, rx, ry):
         pd.ellipse((round(sc(cx - rx)), round(sc(cy - ry)), round(sc(cx + rx)), round(sc(cy + ry))), fill=pc)
     pe(32.0, 70.9, 4.5, 3.2)
@@ -276,7 +276,7 @@ def build_frame(state, k, n):
     if alpha < 255:
         a = out.getchannel('A').point(lambda v: v * alpha // 255)
         out.putalpha(a)
-    # 四周 4px 安全边：裁掉投影的尾巴，主体与白边不受影响
+    # 四周 4px 安全边：裁掉投影的尾巴，主体与线稿不受影响
     safe = Image.new('L', (W, H), 0)
     ImageDraw.Draw(safe).rectangle((4, 4, 59, 91), fill=255)
     out.putalpha(ImageChops.multiply(out.getchannel('A'), safe))
