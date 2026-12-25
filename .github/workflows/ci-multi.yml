@@ -28,7 +28,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
           cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
@@ -38,7 +38,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
           cargo build --release --locked --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
@@ -67,7 +67,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
           cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
@@ -77,7 +77,7 @@ jobs:
       - name: Build (aarch64)
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
           cargo build --release --locked --target aarch64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
@@ -87,7 +87,7 @@ jobs:
       - name: Build (x86_64)
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
           cargo build --release --locked --target x86_64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
@@ -153,7 +153,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
           cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
@@ -163,7 +163,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set +e   # runner 的 bash 带 -e，不关掉会在 cargo 失败时直接退出，注解脚本永远跑不到
           cargo build --release --locked --target x86_64-unknown-linux-gnu --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
