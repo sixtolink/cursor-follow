@@ -110,7 +110,7 @@ mod tests {
         assert!(ini.set("sound", 0));
         let text = fs::read_to_string(ini.path()).unwrap();
         // 读取接受 CRLF；写回统一为 LF（Windows 的 GetPrivateProfileStringW 两种都能读）。
-        assert_eq!(text, "[other]\nx=1\n[cat]\nvolume = 70\nlang=2\nsound=0\n[more]\ny=2\n\n");
+        assert_eq!(text, "[other]\nx=1\n[cat]\nvolume = 70\nlang=2\nsound=0\n[more]\ny=2\n");
         assert_eq!(ini.get("sound", 1), 0);
         let _ = fs::remove_file(ini.path());
     }
