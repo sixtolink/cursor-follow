@@ -94,7 +94,7 @@ fn blit(layer: &Layer, frame: &[u8], anchor: (u16, u16), mirror: bool, mouse: Op
             out[o] = (rgba[2] * a) as u8; out[o + 1] = (rgba[1] * a) as u8; out[o + 2] = (rgba[0] * a) as u8; out[o + 3] = rgba[3] as u8; } }
     if let Some((mf, swing)) = mouse {
         // 挂点：锚点（猫坐标 → 图层坐标，镜像时 x 翻转）；鼠标顶点挂在锚点上，按摆角绕挂点旋转；鼠标缩到猫的 0.42 倍
-        let ms = 0.42 * w as f32 / SPR as f32;
+        let ms = 0.36 * w as f32 / SPR as f32;
         let mw = mouse_w as f32 * ms; let mh = mouse_h as f32 * ms;
         let hx = if mirror { (SPR as f32 - anchor.0 as f32) } else { anchor.0 as f32 } * scale;
         let hy = anchor.1 as f32 * scale;
@@ -341,7 +341,7 @@ fn main() {
                     // 摆角：由本帧与上一帧锚点的水平位移决定（尾巴往哪甩，挂件往反方向摆一点）
                     let an = fr.anchor[idx];
                     if last_presented != Some((frame, facing_right)) {
-                        let dxa = an.0 as f32 - prev_anchor; let swing = (-dxa * 2.2).clamp(-28.0, 28.0);
+                        let dxa = an.0 as f32 - prev_anchor; let swing = (-dxa * 1.6).clamp(-20.0, 20.0);
                         blit(&layer, fr.data[idx], an, facing_right, if SHOW_PAD.load(Ordering::Relaxed) { Some((ms.data[midx], swing)) } else { None }, ms.w, ms.h);
                         layer.present(win, x, y); last_presented = Some((frame, facing_right)); prev_anchor = an.0 as f32; pad_last = Some((pad_state, pad_frame));
                     } else if pad_last != Some((pad_state, pad_frame)) && SHOW_PAD.load(Ordering::Relaxed) {
