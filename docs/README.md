@@ -6,7 +6,7 @@
 
 ## 构建（三平台）
 
-`cargo build --release --locked` 三平台同一命令；平台依赖按 target 拆在 `Cargo.toml` 的 `[target.'cfg(target_os = …)']` 段，Windows 仍只有 `windows-sys` 一个依赖。CI（`.github/workflows/ci-multi.yml`）每次推送跑三平台：Windows `swallow-follow.exe`；macOS universal 二进制 + 最小 `MeowFollow.app`（ad-hoc 签名）；Linux 二进制按 ubuntu-22.04（glibc 2.35）基线编译。
+`cargo build --release --locked` 三平台同一命令；平台依赖按 target 拆在 `Cargo.toml` 的 `[target.'cfg(target_os = …)']` 段，Windows 仍只有 `windows-sys` 一个依赖。CI（`.github/workflows/ci-multi.yml`）每次推送跑三平台：Windows `swallow-follow.exe`；macOS universal 二进制 + 最小 `MeowFollow.app`（ad-hoc 签名）；Linux 二进制按 ubuntu-22.04（glibc 2.35）基线编译；Ubuntu job 还在 Xvfb + xcompmgr 下冒烟（进程活过 3 秒、第二实例以 0 退出）。
 
 - Windows：主力机 `. .\env.ps1` 后按下面的验收命令。
 - macOS：`cargo build --release --locked`（Apple 稳定工具链即可，无系统包）；CI 产出 universal 二进制和最小 `MeowFollow.app`（ad-hoc 签名，从浏览器下载后要右键「打开」）。开机自启只在从 `MeowFollow.app` 运行时可用（裸二进制能跑但不能自启）；设置在 `~/Library/Application Support/MeowFollow/MeowFollow.ini`；热键 ⌃⌥⇧S / ⌃⌥⇧Q。做不到：替代指针、忙碌指针检测、托盘毛色（模板图）。
