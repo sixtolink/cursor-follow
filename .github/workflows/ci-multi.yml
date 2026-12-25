@@ -1,0 +1,100 @@
+name: CI
+
+# 三平台持续集成：Windows 必须一直绿；macOS / Ubuntu 在平台抽象层落地（docs/架构/平台抽象层.md §8）之前预期为红，
+# 转绿即移植完成的验收信号。产物只做编译验证与手工试用，正式发版仍走 release.yml（推 v* 标签）。
+on:
+  push:
+    branches: [main, feat/macos]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeowFollow-windows-x64
+          path: target/release/swallow-follow.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS (macos-latest, universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # macos-latest 是 arm64；两个目标各编一次再 lipo 合并成 universal 二进制。
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target aarch64-apple-darwin
+      - run: cargo build --release --locked --target x86_64-apple-darwin
+      - name: Package (universal binary + minimal .app bundle)
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist MeowFollow.app/Contents/MacOS
+          lipo -create -output dist/swallow-follow \
+            target/aarch64-apple-darwin/release/swallow-follow \
+            target/x86_64-apple-darwin/release/swallow-follow
+          cp dist/swallow-follow MeowFollow.app/Contents/MacOS/MeowFollow
+          cat > MeowFollow.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>CFBundleExecutable</key><string>MeowFollow</string>
+            <key>CFBundleIdentifier</key><string>com.sixtolink.MeowFollow</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>MeowFollow</string>
+            <key>CFBundleDisplayName</key><string>喵随</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>VERSION</string>
+            <key>CFBundleVersion</key><string>VERSION</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>LSUIElement</key><true/>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSAppSleepDisabled</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          sed -i '' "s/VERSION/$ver/g" MeowFollow.app/Contents/Info.plist
+          # ad-hoc 签名：SMAppService 登录项需要稳定的代码身份；Gatekeeper 仍会拦隔离包，用户需右键「打开」。
+          codesign --force --sign - MeowFollow.app
+          ditto -c -k --keepParent MeowFollow.app dist/MeowFollow-macos-universal.zip
+          lipo -info dist/swallow-follow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeowFollow-macos-universal
+          path: dist/*
+          if-no-files-found: error
+
+  ubuntu:
+    name: Ubuntu (ubuntu-latest, x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      # cpal 的 ALSA 后端链接时需要 libasound（pkg-config 找）；x11rb / ksni / global-hotkey 都是纯 Rust，不需要系统库。
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeowFollow-linux-x64
+          path: target/x86_64-unknown-linux-gnu/release/swallow-follow
+          if-no-files-found: error

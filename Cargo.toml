@@ -4,7 +4,9 @@ version = "0.5.0"
 edition = "2021"
 description = "喵随：会追逐、拍爪、撒娇和打盹的有声桌面猫咪指针"
 
-[dependencies]
+# 平台依赖按 target 拆分（docs/架构/平台抽象层.md §6）：windows-sys 在 macOS/Linux 上编不过，不能留在通用 [dependencies]。
+# macOS / Linux 的依赖段随移植阶段二一起加入，Cargo.lock 届时在主力机重新生成并提交。
+[target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.52", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
