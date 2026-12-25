@@ -1,9 +1,15 @@
 name: Release
 
-# 推送 v* 标签即可发版：先建草稿 Release，三个平台并行编译打包上传，最后发布。macOS 用 macos-13（x86_64 runner）：arm64 runner 夜间常因容量被取消；universal 二进制在 x86_64 上交叉编译 aarch64 不受影响。
+# 推送 v* 标签即可发版：先建草稿 Release，三个平台并行编译打包上传，最后发布（不等 macOS runner：GitHub 夜间常因容量排队/取消，mac 资产稍后用 workflow_dispatch 只重跑 macOS 追加到同一 tag）。macOS 用 macos-13（x86_64 runner）：arm64 runner 夜间常因容量被取消；universal 二进制在 x86_64 上交叉编译 aarch64 不受影响。
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '重跑 macOS 并上传到这个 tag（例如 v0.6.0）'
+        required: true
+        default: v0.6.0
 permissions:
   contents: write
 jobs:
@@ -15,7 +21,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${{ github.ref_name }}"
+          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "喵随 $tag" --generate-notes --draft
 
   build:
@@ -28,6 +34,7 @@ jobs:
           - { os: macos-13, platform: macos-universal }
           - { os: ubuntu-22.04, platform: linux-x64 }
     runs-on: ${{ matrix.os }}
+    if: github.event_name == 'push' || matrix.platform == 'macos-universal'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -39,7 +46,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.ref_name }}"
+          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
           ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           case "${{ matrix.os }}" in
             windows-*)
@@ -91,13 +98,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${{ github.ref_name }}"
+          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
           assets=("MeowFollow-$tag-${{ matrix.platform }}.*")
           if [ "${{ matrix.platform }}" = win-x64 ]; then assets+=("Xiaoyugan-cursors-$tag.zip"); fi
           gh release upload "$tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
 
   publish:
     needs: build
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Publish release
@@ -105,5 +113,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${{ github.ref_name }}"
+          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
           gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"
