@@ -1,7 +1,7 @@
 # cursor-follow 项目文档
 
 - Windows 工作副本：`C:\Users\Administrator\Documents\HomeLab\cursor-follow`
-- 仓库：GitLab `ssh://git@192.168.31.70:2223/root/cursor-follow.git`，默认分支 `main`
+- 仓库：GitLab `git@github.com:sixtolink/cursor-follow.git`，默认分支 `main`
 - 运行：[操作、音效和设置](运行与快捷键.md)；开发：[工具链、精灵和模块](开发与构建.md)
 
 ## 验收
