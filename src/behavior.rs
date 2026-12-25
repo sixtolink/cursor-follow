@@ -3,7 +3,7 @@ use crate::sound::Cue;
 
 pub struct Pose {
     pub state: u8,
-    pub phase: f32, // [0, 1)，调用方只需乘以该状态的帧数
+    pub phase: f32, // [0,1) 连续相位，由实时骨架求值。
     pub cue: Option<Cue>,
 }
 
@@ -15,6 +15,8 @@ pub struct Tracking {
     pub cursor: Point,
     pub center: Point,
     pub looking: bool,
+    pub circling: bool,
+    pub bound: Option<f32>,
 }
 const LIE_AT: i64 = 15_000;
 const SLEEP_AT: i64 = LIE_AT + 800;
@@ -28,7 +30,7 @@ fn distance(a: Point, b: Point) -> f32 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-// 单次动作的值即精灵编号。常态（移动、等待、休息）不排队，动作结束后重新计算。
+// 单次动作与实时骨架共用状态编号，常态不排队。
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Action {
@@ -118,8 +120,9 @@ impl Motion {
 
         let moving = self.moving(now);
         if moving {
-            let period = if self.running { 420. } else { 720. };
-            self.stride = (self.stride + dt as f32 / period).fract();
+            // 换挡不重置步态，按实际移动速度逐步加快，慢下来时自然收脚。
+            let cycles = (self.speed/230.).clamp(0.65, 3.4);
+            self.stride = (self.stride + dt as f32 * cycles * 0.001).fract();
         } else {
             self.stride = 0.;
             self.running = false;
@@ -257,7 +260,7 @@ impl Behavior {
         self.buttons = buttons;
         let input = down != 0 || wheel != 0 || volume_key;
         let point = tracking.cursor;
-        let (moved, shake) = self.motion.update(now, tracking, !input && buttons == 0);
+        let (moved, shake) = self.motion.update(now, tracking, !input && buttons == 0 && !tracking.circling);
         let rest = now.saturating_sub(self.active_at);
         // 小幅挪动可以吸引醒着的猫转头，但不会让它起步或从睡梦中跳起。
         let waking = moved && rest >= LIE_AT;
@@ -317,7 +320,19 @@ impl Behavior {
             else if before < 400 && age >= 400 { cue = Some(Cue::Fall); }
         }
         let cue = cue.and_then(|sound| self.sound(now, sound));
-        let (state, phase) = self.pose(now, busy);
+        // 刚醒时轻移可以伸展；持续行走或长距离甩动直接从当前睡姿过渡到追逐。
+        if self.action == Some(Wake) && (tracking.bound.is_some() || self.motion.running
+            || (moved && now.saturating_sub(self.started) >= 110)) {
+            self.action = None;
+        }
+        let (mut state, mut phase) = self.pose(now, busy);
+        if let Some(p) = tracking.bound {
+            // 伸爪、滚轮、摇晃等显式输入优先，不能每拍重置起跳时间。
+            if matches!(state, 1 | 8 | 9) && buttons == 0 {
+                state = 20;
+                phase = p;
+            }
+        }
         Pose { state, phase, cue }
     }
 }
@@ -327,13 +342,13 @@ mod tests {
     use super::*;
 
     fn travel(point: Point) -> Tracking {
-        Tracking { cursor: point, center: point, looking: false }
+        Tracking { cursor: point, center: point, looking: false, circling: false, bound: None }
     }
 
     #[test]
     fn looking_is_not_a_step_or_a_wake_but_keeps_gestures() {
         let mut b = Behavior::new();
-        let mut aim = Tracking { cursor: (0., 0.), center: (0., 0.), looking: true };
+        let mut aim = Tracking { cursor: (0., 0.), center: (0., 0.), looking: true, circling: false, bound: None };
         for i in 0..150 {
             aim.cursor.0 = (i % 8) as f32;
             expect(b.tick(i * 16, aim, 0, 0, 0, false, false), 8, None);
@@ -568,5 +583,22 @@ mod tests {
         assert!(reached_midpoint);
         assert!((1..=11).contains(&sounds));
         expect(step(&mut b, i64::MAX, 0., 0, 0), 11, None);
+    }
+
+    #[test]
+    fn flick_from_sleep_does_not_slide_a_sleeping_pose_across_the_screen() {
+        let mut b=Behavior::new();
+        let mut info=travel((0.,0.));
+        b.tick(0,info,0,0,0,false,false);
+        assert_eq!(b.tick(17000,info,0,0,0,false,false).state,11);
+        info.cursor=(1800.,0.);
+        info.center=(1.,0.);
+        info.bound=Some(0.);
+        let jump=b.tick(17016,info,0,0,0,false,false);
+        assert_eq!(jump.state,20);
+        assert_eq!(jump.cue,Some(Cue::Mew));
+        info.center=(690.,0.);
+        info.bound=None;
+        assert_eq!(b.tick(17440,info,0,0,0,false,false).state,1);
     }
 }

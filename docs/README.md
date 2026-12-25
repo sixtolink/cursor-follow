@@ -12,4 +12,4 @@ cargo test --locked --offline
 cargo build --release --locked --offline
 ```
 
-运行 `bin\MeowFollow.exe`，确认只有一只猫，普通指针变成小点；对照[精灵预览](../sprites/preview.png)检查走跑、出爪、翻滚、摇晃和睡醒。调音量应听到喵声，关闭互动音效后动作仍在。隐藏时原指针恢复，再显示时重新启用，退出后原方案保持不变。
+运行 `bin\MeowFollow.exe`，切换七种猫，检查[实时矢量预览](../sprites/preview.png)对应的花色。绕着小猫画圈应原地转身，甩远时追跑或跳扑，停止后不回弹。检查拖动、滚轮、左右键、睡醒与静音；隐藏时恢复原指针，重新显示时恢复圆点。独立指针皮肤见 [cursors](../cursors/README.md)。
