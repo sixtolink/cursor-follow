@@ -20,7 +20,6 @@ use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 static SPRITES: &[u8] = include_bytes!("../sprites/sprites.bin");
-static ICON: &[u8] = include_bytes!("../sprites/icon.ico");
 const SPR: i32 = 128;
 const FACE: (f32, f32) = (20.0, 52.0); // 猫脸（鼻子）在精灵中的位置
 const STATE_FPS: [f32; 8] = [8.0, 16.0, 16.0, 10.0, 16.0, 10.0, 10.0, 8.0];
@@ -223,7 +222,12 @@ unsafe fn handle_command(id: usize) {
         ID_PAD => { let v = !SHOW_PAD.load(Ordering::Relaxed); SHOW_PAD.store(v, Ordering::Relaxed); ini_set("mousepad", v as i32); if !v { ShowWindow(PAD, SW_HIDE); } }
         ID_HIDE => set_hide_cursor(!HIDE_CUR.load(Ordering::Relaxed)),
         ID_AUTOSTART => set_autostart(!AUTOSTART.load(Ordering::Relaxed)),
-        ID_RESTORE => restore_default_cursors(),
+        ID_RESTORE => {
+            SetForegroundWindow(WIN);
+            let text: Vec<u16> = "把系统指针恢复为 Windows 默认？\n\n当前的指针方案会被替换（文件不会删除，可以重新装回）。".encode_utf16().chain(std::iter::once(0)).collect();
+            let cap: Vec<u16> = "喵随".encode_utf16().chain(std::iter::once(0)).collect();
+            if MessageBoxW(WIN, text.as_ptr(), cap.as_ptr(), MB_OKCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) == IDOK { restore_default_cursors(); }
+        }
         ID_QUIT => QUIT.store(true, Ordering::Relaxed),
         _ if id >= ID_SIZE0 && id < ID_SIZE0 + 4 => { SIZE_PX.store(SIZES[id - ID_SIZE0], Ordering::Relaxed); ini_set("size", SIZES[id - ID_SIZE0]); }
         _ if id >= ID_SPEED0 && id < ID_SPEED0 + 3 => { SPEED.store((id - ID_SPEED0) as i32, Ordering::Relaxed); ini_set("speed", (id - ID_SPEED0) as i32); }
@@ -248,6 +252,40 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     }
     CallNextHookEx(0, code, wp, lp)
 }
+
+/// 从精灵帧裁出头像生成托盘图标（系统小图标尺寸）。
+fn make_icon(frame: &[u8]) -> HICON { unsafe {
+    let n = GetSystemMetrics(SM_CXSMICON).max(16) as usize;
+    let (w, h) = (n, n);
+    let hdc = CreateCompatibleDC(0);
+    let mut bmi: BITMAPINFO = zeroed();
+    bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32; bmi.bmiHeader.biWidth = w as i32; bmi.bmiHeader.biHeight = -(h as i32); bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32; bmi.bmiHeader.biCompression = BI_RGB as u32;
+    let mut color_bits: *mut c_void = null_mut();
+    let color = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut color_bits, 0, 0);
+    let out = std::slice::from_raw_parts_mut(color_bits as *mut u8, w * h * 4);
+    let spr = SPR as usize; let (cx0, cy0, cw) = (14.0f32, 18.0f32, 60.0f32);   // 头像裁切区（128 坐标）
+    let row = ((w + 31) / 32) * 4;
+    let mut mask_topdown = vec![0xFFu8; row * h];
+    let px = |xx: usize, yy: usize, c: usize| -> f32 { frame[(yy * spr + xx) * 4 + c] as f32 };
+    for y in 0..h { for x in 0..w {
+        let sx = cx0 + (x as f32 + 0.5) / w as f32 * cw; let sy = cy0 + (y as f32 + 0.5) / h as f32 * cw;
+        let x0 = (sx.floor() as usize).min(spr - 2); let y0 = (sy.floor() as usize).min(spr - 2);
+        let fx = sx - x0 as f32; let fy = sy - y0 as f32;
+        let mut rgba = [0f32; 4];
+        for (xx, yy, wg) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x0 + 1, y0, fx * (1.0 - fy)), (x0, y0 + 1, (1.0 - fx) * fy), (x0 + 1, y0 + 1, fx * fy)] { for c in 0..4 { rgba[c] += px(xx, yy, c) * wg; } }
+        let o = (y * w + x) * 4;
+        out[o] = rgba[2] as u8; out[o + 1] = rgba[1] as u8; out[o + 2] = rgba[0] as u8; out[o + 3] = rgba[3] as u8;
+        if rgba[3] >= 128.0 { mask_topdown[y * row + x / 8] &= !(0x80 >> (x % 8)); }
+    } }
+    let mut mask = vec![0xFFu8; row * h];
+    for y in 0..h { mask[y * row..(y + 1) * row].copy_from_slice(&mask_topdown[(h - 1 - y) * row..(h - y) * row]); }
+    let mask = CreateBitmap(w as i32, h as i32, 1, 1, mask.as_ptr() as *const c_void);
+    let info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+    let icon = CreateIconIndirect(&info);
+    DeleteDC(hdc);
+    icon
+} }
+
 fn blank_cursor() -> HCURSOR { unsafe {
     let mask = CreateBitmap(1, 1, 1, 1, [0xFFu8; 4].as_ptr() as *const c_void); let color = CreateBitmap(1, 1, 1, 32, [0u8; 4].as_ptr() as *const c_void);
     CreateIconIndirect(&ICONINFO { fIcon: 0, xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color }) } }
@@ -274,14 +312,13 @@ fn main() {
         RegisterHotKey(msgw, 2, (MOD_CONTROL | MOD_ALT | MOD_SHIFT) as u32, 'Q' as u32);
         let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), hinst, 0);
         // 托盘图标（PNG 压缩 ICO，Vista+ 支持）
-        let hicon = CreateIconFromResourceEx(ICON.as_ptr(), ICON.len() as u32, 1, 0x00030000, 0, 0, 0);
+        let hicon = make_icon(frames.data[0]);
         let mut nid: NOTIFYICONDATAW = zeroed();
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32; nid.hWnd = msgw; nid.uID = 1; nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; nid.uCallbackMessage = WM_TRAY; nid.hIcon = hicon;
         let tip: Vec<u16> = "喵随".encode_utf16().collect(); nid.szTip[..tip.len()].copy_from_slice(&tip);
         Shell_NotifyIconW(NIM_ADD, &nid);
         if ini_get("hidecursor", 0) != 0 || args.iter().any(|a| a == "--hide-cursor") { set_hide_cursor(true); }
-        let hide = ini_get("hidecursor", 0) != 0 || args.iter().any(|a| a == "--hide-cursor");
-        ShowWindow(win, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(pad, SW_SHOWNOACTIVATE); }
+                ShowWindow(win, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(pad, SW_SHOWNOACTIVATE); }
         let bird_layer = Layer::new(size0, size0); let pad_layer = Layer::new(pw, ph); let dot_layer = Layer::new(ds, ds);
         thread::spawn(move || {
             let fr = &frames; let dpi = dpi;
@@ -335,7 +372,6 @@ fn main() {
         UnregisterHotKey(msgw, 1); UnregisterHotKey(msgw, 2);
         if hook != 0 { UnhookWindowsHookEx(hook); }
         if HIDE_CUR.load(Ordering::Relaxed) { SystemParametersInfoW(SPI_SETCURSORS, 0, null_mut(), SPIF_SENDCHANGE); }
-        let _ = hide;
         DestroyWindow(win); DestroyWindow(pad); DestroyWindow(dot); DestroyWindow(msgw);
     }
 }
