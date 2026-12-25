@@ -2,26 +2,37 @@ English | [简体中文](README.md)
 
 # MeowFollow (cursor-follow)
 
-A little black cat that chases your mouse pointer, with a tiny mouse charm dangling from its collar that lights up on clicks and scrolls. Written in Rust, shipped as a single exe with no installer; a tray menu holds all settings, and the only thing it writes is `MeowFollow.ini` next to the exe.
+A little black cat that chases your mouse pointer, with a tiny mouse charm dangling from its collar that lights up on clicks and scrolls. Written in Rust, no installer, no services or drivers; a tray menu holds all settings. Windows ships as a single exe (settings in `MeowFollow.ini` next to it), macOS as `MeowFollow.app`, Linux as a single binary (settings in your user config directory).
 
 ## Download & install
 
-Grab `MeowFollow-vX.Y.Z-win-x64.zip` from [Releases](https://github.com/sixtolink/cursor-follow/releases), unzip and double-click `MeowFollow.exe`. Windows shows an "unknown publisher" warning because the exe is not code-signed (that needs a paid certificate) — click **More info → Run anyway**. Quit from the tray menu.
+Pick your platform from [Releases](https://github.com/sixtolink/cursor-follow/releases):
 
-The same release includes `Xiaoyugan-cursors-vX.Y.Z.zip`: a "dried little fish" animated cursor set drawn in the same style as the cat (16 cursors). Unzip and double-click `安装.bat` (install) / `卸载.bat` (uninstall) — both scripts are plain PowerShell and only touch your own user profile.
+| Platform | File | Notes |
+|---|---|---|
+| Windows 10/11 x64 | `MeowFollow-vX.Y.Z-win-x64.zip` | Unzip, double-click `MeowFollow.exe`. The "unknown publisher" warning is expected (no code-signing certificate) — **More info → Run anyway** |
+| macOS 13+ (Apple Silicon / Intel) | `MeowFollow-vX.Y.Z-macos-universal.zip` | Unzip to `MeowFollow.app`; first launch: right-click → Open (ad-hoc signed, Gatekeeper warns once). Menu-bar icon |
+| Linux x64 (X11 session) | `MeowFollow-vX.Y.Z-linux-x64.tar.gz` | Unzip, run `./MeowFollow`; needs `libasound2`; **Wayland is not supported** (pick an Xorg session at login); without a tray host only hotkeys work |
+
+`Xiaoyugan-cursors-vX.Y.Z.zip` is a "dried little fish" animated cursor set for Windows drawn in the cat's style (16 cursors). Unzip and run `安装.bat` (install) / `卸载.bat` (uninstall) — plain PowerShell, user-profile only.
 
 ## Behaviour
 
 - Idle: sits, swishes its tail, blinks, twitches its ears; moving the mouse makes it run after the pointer and turn to face the direction of travel.
-- Left click: crouches to pounce. Right click: sits up alert. Middle click: jumps. Wheel: pricks up its ears. Soft meows and purrs (can be muted from the tray).
+- Left click: crouches to pounce. Right click: sits up alert. Middle click: jumps. Wheel: pricks up its ears. Soft meows and purrs (mutable from the tray).
 - The mouse charm lights the pressed button in vermilion and animates a real-direction arrow when you scroll.
-- Hotkeys: `Ctrl+Alt+Shift+S` show/hide, `Ctrl+Alt+Shift+Q` quit. Tray menu: visibility, charm, size, follow speed, coat, volume, start with Windows, quit.
+- Hotkeys: `Ctrl+Alt+Shift+S` show/hide (`Control+Option+Command+S` on macOS), `Ctrl+Alt+Shift+Q` quit. Tray menu: visibility, charm, size, follow speed, coat, volume, start at login, language, check for updates, quit.
+- Platform differences: replacing the system pointer and restoring default pointers are Windows-only. The macOS and Linux builds are **compiled and unit-tested but not yet verified on real machines** — feedback welcome.
 
 ## Building
 
-Windows: `cargo build --release` with a stable Rust toolchain; the only dependency is `windows-sys`. The dev setup keeps its toolchain isolated under `.tools\rust` — dot-source `.\env.ps1` first.
+Rust stable; dependencies are split per platform in `Cargo.toml`'s target sections (Windows only pulls `windows-sys`):
 
-Releases: push a `v*` tag and GitHub Actions builds, packages and publishes the Release.
+- Windows: `cargo build --release` (the dev setup keeps its toolchain isolated under `.tools\rust` — dot-source `.\env.ps1` first)
+- macOS: build both `aarch64-apple-darwin` and `x86_64-apple-darwin`, `lipo -create` them into a universal binary, bundle per `.github/workflows/release.yml`
+- Linux: `sudo apt install libasound2-dev pkg-config && cargo build --release` (CI builds on ubuntu-22.04, glibc 2.35)
+
+Releases: push a `v*` tag; GitHub Actions builds all three platforms in parallel and publishes the Release.
 
 ## Inspiration
 

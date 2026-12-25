@@ -2,26 +2,37 @@
 
 # 喵随 MeowFollow（cursor-follow）
 
-一只跟着鼠标跑的小黑猫，加一个挂在它身上、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 编写，单个 exe，无需安装；托盘菜单可设置，无服务、无配置目录（设置存在 exe 旁的 `MeowFollow.ini`）。
+一只跟着鼠标跑的小黑猫，加一个挂在它身上、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 编写，无需安装；托盘菜单可设置，不加服务、驱动。Windows 是单个 exe（设置存在 exe 旁的 `MeowFollow.ini`）；macOS 是 `MeowFollow.app`；Linux 是单个二进制（设置存在用户配置目录）。
 
 ## 下载安装
 
-到 [Releases](https://github.com/sixtolink/cursor-follow/releases) 下载 `MeowFollow-vX.Y.Z-win-x64.zip`：解压后双击 `MeowFollow.exe` 即运行；退出用托盘菜单。Windows 会提示“未知发布者”，点“更多信息 → 仍要运行”即可（没有花钱买代码签名证书）。
+到 [Releases](https://github.com/sixtolink/cursor-follow/releases) 按平台下载：
 
-同页面还有 `Xiaoyugan-cursors-vX.Y.Z.zip`：与猫同画风的小鱼干主题系统指针（16 个动画指针），解压后双击 `安装.bat` 生效，`卸载.bat` 恢复默认。
+| 平台 | 文件 | 说明 |
+|---|---|---|
+| Windows 10/11 x64 | `MeowFollow-vX.Y.Z-win-x64.zip` | 解压后双击 `MeowFollow.exe`；“未知发布者”提示点“更多信息 → 仍要运行”（没有买代码签名证书） |
+| macOS 13+（Apple Silicon / Intel） | `MeowFollow-vX.Y.Z-macos-universal.zip` | 解压得 `MeowFollow.app`，首次右键 → 打开（ad-hoc 签名，Gatekeeper 会拦一次）；菜单栏图标 |
+| Linux x64（X11 会话） | `MeowFollow-vX.Y.Z-linux-x64.tar.gz` | 解压后运行 `./MeowFollow`；需 `libasound2`；**不支持 Wayland**（登录时选 Xorg 会话），无托盘宿主时只剩快捷键 |
+
+`Xiaoyugan-cursors-vX.Y.Z.zip` 是与猫同画风的小鱼干主题 Windows 系统指针（16 个动画指针），解压后双击 `安装.bat` 生效，`卸载.bat` 恢复默认。
 
 ## 行为
 
 - 待机：坐着甩尾、眨眼、动耳朵；移动鼠标就追着跑并随方向转身。
 - 左键伏低扑抓、右键坐起警觉、中键腾空跳、滚轮抬头竖耳；有轻柔的猫声音效（可在托盘菜单关掉）。
 - 鼠标挂件：左/右/中键按下实时点亮，滚轮按真实方向走箭头。
-- 快捷键：`Ctrl+Alt+Shift+S` 显隐，`Ctrl+Alt+Shift+Q` 退出。托盘菜单：显隐、挂件、大小、跟随速度、毛色、音量、开机自启、退出。
+- 快捷键：`Ctrl+Alt+Shift+S` 显隐（mac 上对应 `Control+Option+Command+S`，`Q` 退出）。托盘菜单：显隐、挂件、大小、跟随速度、毛色、音量、开机自启、语言、检查更新、退出。
+- 平台差异：Windows 可选用小猫替代系统指针、可恢复默认指针；macOS/Linux 不做这两项。macOS/Linux 版目前**编译通过、未真机验证**，欢迎反馈。
 
 ## 构建
 
-Windows：`cargo build --release`（需要 Rust stable，仅依赖 `windows-sys`）。本地开发环境的工具链隔离在 `.tools\rust`，`. .\env.ps1` 后再构建。
+Rust stable，依赖按平台拆在 `Cargo.toml` 的 target 段（Windows 只有 `windows-sys`）：
 
-发版：推一个 `v*` 标签即可，GitHub Actions 会编译、打包并创建 Release。
+- Windows：`cargo build --release`（主力机开发环境工具链隔离在 `.tools\rust`，`. .\env.ps1` 后再构建）
+- macOS：`cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin`，两次 `lipo -create` 合并成 universal，再按 `.github/workflows/release.yml` 打包 `.app`
+- Linux：`sudo apt install libasound2-dev pkg-config && cargo build --release`（CI 用 ubuntu-22.04 基线，glibc 2.35）
+
+发版：推一个 `v*` 标签即可，GitHub Actions 三个平台并行编译、打包并发布 Release。
 
 ## 灵感来源
 
