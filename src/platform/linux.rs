@@ -83,6 +83,11 @@ fn key_code(key: char) -> Option<Code> {
 
 fn xerr(error: impl std::fmt::Display) -> InitError { InitError::Other(error.to_string()) }
 
+/// 发请求 + 取回复：把 ConnectionError 并进 ReplyError，省掉每处 and_then 的类型拼接。
+fn reply<T>(cookie: Result<x11rb::cookie::Cookie<'_, RustConnection, T>, x11rb::errors::ConnectionError>) -> Result<T, x11rb::errors::ReplyError> {
+    match cookie { Ok(cookie) => cookie.reply(), Err(error) => Err(error.into()) }
+}
+
 /// X 连接与覆盖层窗口（§5.3）：32 位 TrueColor 视觉、override_redirect、空输入区域（点击穿透）、自建 colormap。
 struct Overlay {
     conn: RustConnection,
@@ -214,7 +219,7 @@ fn config_home() -> std::path::PathBuf {
 
 fn notify_send(args: &[&str]) -> bool {
     match Command::new("notify-send").args(args).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-        Ok(child) => { std::thread::spawn(move || { let _ = child.wait(); }); true }
+        Ok(mut child) => { std::thread::spawn(move || { let _ = child.wait(); }); true }
         Err(_) => false,
     }
 }
@@ -245,7 +250,7 @@ impl LinuxDesktop {
 
     /// Xft.dpi:\t<N> 解析自 root 的 RESOURCE_MANAGER；没有就 1.0。
     fn scale_from_resources(conn: &RustConnection, root: u32) -> f32 {
-        let Ok(reply) = xproto::get_property(conn, false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, 65536).and_then(|c| c.reply()) else { return 1.0 };
+        let Ok(reply) = reply(xproto::get_property(conn, false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, 65536)) else { return 1.0 };
         let text = String::from_utf8_lossy(&reply.value);
         let Some(rest) = text.split("Xft.dpi:").nth(1) else { return 1.0 };
         let digits: String = rest.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -257,7 +262,7 @@ impl LinuxDesktop {
         let setup = conn.setup();
         let (first, last) = (setup.min_keycode, setup.max_keycode);
         let count = last.wrapping_sub(first).wrapping_add(1);
-        let Ok(reply) = xproto::get_keyboard_mapping(conn, first, count).and_then(|c| c.reply()) else { return Vec::new() };
+        let Ok(reply) = reply(xproto::get_keyboard_mapping(conn, first, count)) else { return Vec::new() };
         let per = reply.keysyms_per_keycode.max(1) as usize;
         let mut out = Vec::new();
         for (i, chunk) in reply.keysyms.chunks(per).enumerate() {
@@ -320,7 +325,7 @@ impl Desktop for LinuxDesktop {
     /// 打开 15 ms 节拍；XI2 可用则订阅 raw button 事件（滚轮），不可用则滚轮不响应、其余照常。
     fn input_start(&mut self) -> bool {
         self.wheel.store(0, Relaxed);
-        self.prev_buttons = xproto::query_pointer(&self.x.conn, self.x.root).ok().and_then(|c| c.reply().ok()).map(|r| Self::buttons_from_mask(r.mask)).unwrap_or(0);
+        self.prev_buttons = reply(xproto::query_pointer(&self.x.conn, self.x.root)).ok().map(|r| Self::buttons_from_mask(r.mask)).unwrap_or(0);
         if self.x.xi2() && self.x.select_raw_buttons(vec![XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_BUTTON_RELEASE]).is_err() { self.x.xi2 = false; }
         self.live = true;
         true
@@ -335,7 +340,7 @@ impl Desktop for LinuxDesktop {
     }
 
     fn read_input(&mut self) -> Option<Input> {
-        let reply = xproto::query_pointer(&self.x.conn, self.x.root).ok()?.reply().ok()?;
+        let reply = reply(xproto::query_pointer(&self.x.conn, self.x.root)).ok()?;
         let buttons = Self::buttons_from_mask(reply.mask);
         let pressed = buttons & !self.prev_buttons;
         self.prev_buttons = buttons;
@@ -343,7 +348,7 @@ impl Desktop for LinuxDesktop {
     }
 
     fn volume_keys(&self) -> u8 {
-        let Ok(reply) = xproto::query_keymap(&self.x.conn).and_then(|c| c.reply()) else { return 0 };
+        let Ok(reply) = reply(xproto::query_keymap(&self.x.conn)) else { return 0 };
         self.volume_keys.iter().filter(|(kc, _)| reply.keys[(kc >> 3) as usize] >> (kc & 7) & 1 != 0).fold(0u8, |mask, (_, bit)| mask | bit)
     }
 
@@ -353,7 +358,7 @@ impl Desktop for LinuxDesktop {
 
     /// RRGetMonitors 里包含点的显示器矩形；找不到回退 root 整屏。
     fn screen_bounds(&self, point: (i32, i32)) -> (i32, i32, i32, i32) {
-        let monitors = randr::get_monitors(&self.x.conn, self.x.root, true).ok().and_then(|c| c.reply().ok()).map(|r| r.monitors).unwrap_or_default();
+        let monitors = reply(randr::get_monitors(&self.x.conn, self.x.root, true)).ok().map(|r| r.monitors).unwrap_or_default();
         for m in &monitors {
             let (x, y, w, h) = (m.x as i32, m.y as i32, m.width as i32, m.height as i32);
             if point.0 >= x && point.0 < x + w && point.1 >= y && point.1 < y + h { return (x, y, x + w, y + h); }
@@ -465,7 +470,7 @@ pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
     let volume_keys = LinuxDesktop::find_volume_keys(&x.conn);
     x.xi2();
     let shared: Arc<Mutex<TrayShared>> = Arc::new(Mutex::new(TrayShared { icon: Vec::new(), tip: String::new(), menu: Vec::new() }));
-    let tray = match TrayState { shared: shared.clone() }.spawn() {
+    let tray = match (TrayState { shared: shared.clone() }).spawn() {
         Ok(handle) => Some(handle),
         Err(error) => { eprintln!("托盘不可用（无 StatusNotifierWatcher / 无 D-Bus 会话）：只剩热键和 ini。/ tray unavailable ({error}); hotkeys and ini only"); None }
     };
@@ -492,7 +497,7 @@ pub fn confirm(_text: &str) -> bool { false }
 
 pub fn open_url(url: &str) {
     match Command::new("xdg-open").arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-        Ok(child) => { std::thread::spawn(move || { let _ = child.wait(); }); }
+        Ok(mut child) => { std::thread::spawn(move || { let _ = child.wait(); }); }
         Err(_) => eprintln!("open {url} (xdg-open not found)"),
     }
 }
