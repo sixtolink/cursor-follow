@@ -146,7 +146,7 @@ unsafe fn sub_item(menu: HMENU, id: usize, text: &str, checked: bool) { AppendMe
 unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | if VISIBLE.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_TOGGLE, wide("显示小猫（Ctrl+Alt+Shift+S）").as_ptr());
-    AppendMenuW(menu, MF_STRING | MF_CHECKED, ID_PAD, wide("鼠标本体指示器").as_ptr());
+    AppendMenuW(menu, MF_STRING | if SHOW_PAD.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_PAD, wide("鼠标按键指示器（指针旁的小鼠标）").as_ptr());
     AppendMenuW(menu, MF_STRING | if HIDE_CUR.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_HIDE, wide("隐藏系统指针").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let sm = CreatePopupMenu(); let sz = SIZE_PX.load(Ordering::Relaxed);
