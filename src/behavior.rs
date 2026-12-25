@@ -8,6 +8,14 @@ pub struct Pose {
 }
 
 type Point = (f32, f32);
+
+/// 手势按真实光标识别；只有重心运动驱动步态。原地转身是注意力而不是脚步。
+#[derive(Clone, Copy)]
+pub struct Tracking {
+    pub cursor: Point,
+    pub center: Point,
+    pub looking: bool,
+}
 const LIE_AT: i64 = 15_000;
 const SLEEP_AT: i64 = LIE_AT + 800;
 const DRAG: f32 = 8.0;
@@ -95,12 +103,13 @@ impl Motion {
         self.last_move.is_some_and(|t| now.saturating_sub(t) < 120)
     }
 
-    fn update(&mut self, now: i64, point: Point, allow_shake: bool) -> (bool, Option<Action>) {
+    fn update(&mut self, now: i64, tracking: Tracking, allow_shake: bool) -> (bool, Option<Action>) {
+        let point = tracking.cursor;
         let prev = self.time.replace(now);
         let dt = now.saturating_sub(prev.unwrap_or(now)).max(1);
-        let dist = distance(point, self.point);
+        let dist = distance(tracking.center, self.point);
         let moved = prev.is_some() && dist > 0.;
-        self.point = point;
+        self.point = tracking.center;
         if !allow_shake || prev.is_none() || dt > 200 {
             for (s, pos) in self.sweeps.iter_mut().zip([point.0, point.1, point.0, point.1]) {
                 *s = Sweep { extreme: pos, direction: 0., strokes: [i64::MIN; 4] };
@@ -121,9 +130,10 @@ impl Motion {
         } else {
             self.speed += (speed - self.speed) * dt as f32 / (32. + dt as f32);
         }
-        if !moved { return (false, None); }
-        self.last_move = Some(now);
-        self.running = self.speed >= if self.running { 360. } else { 540. };
+        if moved {
+            self.last_move = Some(now);
+            self.running = self.speed >= if self.running { 360. } else { 540. };
+        }
 
         // 两轴都要更新；大幅快速折返可以打断已经开始的呼噜。
         let [x, y, fast_x, fast_y] = &mut self.sweeps;
@@ -131,7 +141,7 @@ impl Motion {
         let strong = fast_x.update(now, point.0, 64., 360) | fast_y.update(now, point.1, 64., 360);
         let shake = if strong { Some(Action::SpinFall) }
             else if light { Some(Action::PurrTurn) } else { None };
-        (true, shake)
+        (moved, shake)
     }
 }
 
@@ -232,7 +242,7 @@ impl Behavior {
     pub fn tick(
         &mut self,
         now: i64,
-        point: (f32, f32),
+        tracking: Tracking,
         buttons: u32,
         pressed: u32,
         wheel: i32,
@@ -246,9 +256,14 @@ impl Behavior {
         let down = (pressed | (buttons & !self.buttons)) & 31;
         self.buttons = buttons;
         let input = down != 0 || wheel != 0 || volume_key;
-        let (moved, shake) = self.motion.update(now, point, !input && buttons == 0);
-        let waking = moved && now.saturating_sub(self.active_at) >= LIE_AT;
-        if moved || input || buttons != 0 || busy { self.active_at = now; }
+        let point = tracking.cursor;
+        let (moved, shake) = self.motion.update(now, tracking, !input && buttons == 0);
+        let rest = now.saturating_sub(self.active_at);
+        // 小幅挪动可以吸引醒着的猫转头，但不会让它起步或从睡梦中跳起。
+        let waking = moved && rest >= LIE_AT;
+        if moved || input || buttons != 0 || busy || shake.is_some() || (tracking.looking && rest < LIE_AT) {
+            self.active_at = now;
+        }
         if wheel != 0 || volume_key { self.tap = None; }
 
         let dropped = self.drag(now, point, buttons, down);
@@ -290,7 +305,7 @@ impl Behavior {
             if let Some(a) = held {
                 self.action = Some(a);
                 self.started = now.saturating_sub(150);
-            } else if self.drag.is_some() && moved {
+            } else if self.drag.is_some() && (moved || tracking.looking) {
                 cue = Some(Cue::Rub);
             }
         }
@@ -311,8 +326,34 @@ impl Behavior {
 mod tests {
     use super::*;
 
+    fn travel(point: Point) -> Tracking {
+        Tracking { cursor: point, center: point, looking: false }
+    }
+
+    #[test]
+    fn looking_is_not_a_step_or_a_wake_but_keeps_gestures() {
+        let mut b = Behavior::new();
+        let mut aim = Tracking { cursor: (0., 0.), center: (0., 0.), looking: true };
+        for i in 0..150 {
+            aim.cursor.0 = (i % 8) as f32;
+            expect(b.tick(i * 16, aim, 0, 0, 0, false, false), 8, None);
+        }
+        expect(b.tick(20_000, aim, 0, 0, 0, false, false), 11, None);
+        aim.cursor.0 += 4.;
+        expect(b.tick(20_016, aim, 0, 0, 0, false, false), 11, None);
+        expect(b.tick(20_032, aim, 1, 1, 0, false, false), 2, Some(Cue::Pat));
+        aim.cursor.0 += 9.;
+        expect(b.tick(20_048, aim, 1, 0, 0, false, false), 7, Some(Cue::Rub));
+        expect(b.tick(20_064, aim, 0, 0, 0, false, false), 8, Some(Cue::Drop));
+        for (i,x) in [0., 32., 0., 32., 0.].into_iter().enumerate() {
+            aim.cursor.0 = x;
+            let pose = b.tick(21_000 + i as i64 * 60, aim, 0, 0, 0, false, false);
+            if i == 4 { expect(pose, 15, Some(Cue::Purr)); }
+        }
+    }
+
     fn step(b: &mut Behavior, ms: i64, x: f32, held: u32, down: u32) -> Pose {
-        b.tick(ms, (x, 0.0), held, down, 0, false, false)
+        b.tick(ms, travel((x, 0.0)), held, down, 0, false, false)
     }
 
     fn expect(pose: Pose, state: u8, cue: Option<Cue>) {
@@ -421,7 +462,7 @@ mod tests {
     fn busy_is_a_fallback_not_a_lock() {
         let mut b = Behavior::new();
         for (t, key, state) in [(0, 0, 13), (16, 8, 6), (32, 16, 7), (2000, 0, 13)] {
-            let pose = b.tick(t, (0., 0.), 0, key, 0, false, true);
+            let pose = b.tick(t, travel((0., 0.)), 0, key, 0, false, true);
             assert_eq!(pose.state, state);
         }
         expect(step(&mut b, 2016, 0., 0, 0), 8, None);
@@ -432,13 +473,13 @@ mod tests {
         let mut b = Behavior::new();
         for t in (0..800).step_by(8) {
             let wheel = if t < 400 { 120 } else { -120 };
-            let pose = b.tick(t, (0., 0.), 0, 0, wheel, false, false);
+            let pose = b.tick(t, travel((0., 0.)), 0, 0, wheel, false, false);
             assert_eq!(pose.phase, t as f32 / 800.);
             expect(pose, 17, (t == 0).then_some(Cue::Roll));
         }
-        expect(b.tick(800, (0., 0.), 0, 0, -1, false, false), 17, Some(Cue::Roll));
+        expect(b.tick(800, travel((0., 0.)), 0, 0, -1, false, false), 17, Some(Cue::Roll));
         for t in (808..1308).step_by(8) {
-            let pose = b.tick(t, (0., 0.), 0, 0, 0, true, false);
+            let pose = b.tick(t, travel((0., 0.)), 0, 0, 0, true, false);
             expect(pose, 16, (t == 808).then_some(Cue::Meow));
         }
         expect(step(&mut b, 1600, 0., 0, 0), 8, None);
@@ -467,7 +508,7 @@ mod tests {
             let mut b = Behavior::new();
             let mut p = step(&mut b, 0, 0., held, held);
             for i in 1..=4 {
-                p = b.tick(i * dt, (0., (i % 2) as f32 * distance), held, 0, 0, false, false);
+                p = b.tick(i * dt, travel((0., (i % 2) as f32 * distance)), held, 0, 0, false, false);
             }
             assert_eq!(p.state == 14, dt == 16 && held == 0 && distance > 10.);
             assert_ne!(p.state, 15);
@@ -481,7 +522,7 @@ mod tests {
         let drag = step(&mut b, 64, 20., 1, 0);
         assert_eq!(drag.phase, 0.);
         expect(drag, 7, Some(Cue::Rub));
-        expect(b.tick(80, (20., 0.), 1, 0, 1, false, false), 17, Some(Cue::Roll));
+        expect(b.tick(80, travel((20., 0.)), 1, 0, 1, false, false), 17, Some(Cue::Roll));
         expect(step(&mut b, 480, 20., 1, 0), 17, None);
         expect(step(&mut b, 880, 20., 1, 0), 7, None);
         expect(step(&mut b, 900, 20., 3, 2), 4, Some(Cue::Pats));
@@ -508,7 +549,7 @@ mod tests {
     fn volume_between_clicks_breaks_a_double_tap() {
         let mut b = Behavior::new();
         step(&mut b, 0, 0., 0, 1);
-        b.tick(80, (0., 0.), 0, 0, 0, true, false);
+        b.tick(80, travel((0., 0.)), 0, 0, 0, true, false);
         expect(step(&mut b, 160, 0., 0, 1), 2, Some(Cue::Pat));
     }
 

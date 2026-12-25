@@ -10,7 +10,7 @@ from math import cos, sin, radians, tau
 from pathlib import Path
 import struct
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 HERE = Path(__file__).resolve().parent
 S, SS = 128, 4
@@ -22,13 +22,23 @@ AVATAR = (11, 12, 85, 86)
 
 # 顺序就是 SWA2 的状态号；行进的四个投影视角与侧面共用相位。
 STATES = [
-    ("Sit", 12), ("Run", 8), ("Left", 6), ("Right", 6), ("Both", 6),
-    ("Listen", 8), ("Lick", 8), ("Stretch", 8), ("Idle", 8), ("Walk", 8),
-    ("Lie", 8), ("Sleep", 10), ("Wake", 8), ("Loading", 8), ("SpinFall", 12),
-    ("PurrTurn", 10), ("Meow", 8), ("Roll", 12), ("Jump", 8), ("Pounce", 8),
-    ("WalkUp", 8), ("WalkDown", 8), ("WalkUpLeft", 8), ("WalkDownLeft", 8),
-    ("RunUp", 8), ("RunDown", 8), ("RunUpLeft", 8), ("RunDownLeft", 8),
+    ("Sit", 32), ("Run", 24), ("Left", 12), ("Right", 12), ("Both", 12),
+    ("Listen", 20), ("Lick", 24), ("Stretch", 24), ("Idle", 32), ("Walk", 24),
+    ("Lie", 20), ("Sleep", 32), ("Wake", 20), ("Loading", 24), ("SpinFall", 36),
+    ("PurrTurn", 32), ("Meow", 16), ("Roll", 24), ("Jump", 16), ("Pounce", 16),
+    ("WalkUp", 24), ("WalkDown", 24), ("WalkUpLeft", 24), ("WalkDownLeft", 24),
+    ("RunUp", 24), ("RunDown", 24), ("RunUpLeft", 24), ("RunDownLeft", 24),
+    ("Turn", 32), ("Settle", 12),
 ]
+
+
+def smooth(t):
+    x = min(1, max(0, t))
+    return x*x*(3-2*x)
+
+
+def pulse(t, start, peak, end):
+    return smooth((t-start)/(peak-start))*smooth((end-t)/(end-peak))
 
 
 def mix(a, b, t):
@@ -129,7 +139,7 @@ def muzzle(p, mouth):
            "#fb7481", 1.25)
 
 
-def head(p, yaw=-.15, mood="open", mouth=0, ears=0, back=False):
+def head(p, yaw=-.15, mood="open", mouth=0, ears=0, back=0):
     """yaw=0 正面，-1 左侧；背面由 back 切换。p 的原点是头心。"""
     if yaw > 0:
         p = p.local(0, 0, sx=-1)
@@ -147,7 +157,7 @@ def head(p, yaw=-.15, mood="open", mouth=0, ears=0, back=False):
     p.path([(-29, -8), (-19, -21, 8, -24, 26, -11), (13, -28, -21, -28, -29, -8)], HONEY)
     for side, tip in ((-1, -l), (1, r)):
         q = p.local(0, 0, sx=side)
-        if not back or (side < 0 and turn > .3):
+        if back < .35 or (side < 0 and turn > .45):
             q.path([(14, -19), (tip-3, hi+6, tip, hi+2, tip+1, hi+6),
                     (tip+4, hi+12, 27, -12, 26, -10), (22, -15, 18, -17, 14, -19)],
                    PINK, 1.35, STRIPE)
@@ -163,43 +173,45 @@ def head(p, yaw=-.15, mood="open", mouth=0, ears=0, back=False):
         length = (14 if back else 11) - abs(j)*4
         p.path([(x-3.5, y), (x-2, y+length, x+2, y+length, x+3.5, y),
                 (x, y-1.4)], STRIPE)
-    if back:
+    if back >= .8:
         p.path([(-29, 17), (-9, 21, 22, 17, 32, 10), (28, 28, -17, 31, -29, 17)], SHADE)
         p.path([(-9, 25), (0, 20), (9, 25)], CREAM)
-        p.line(silhouette, 2.6)
+        p.line(silhouette[8:15], 1.4, STRIPE)
         return
-    nose = -18*turn
+    nose = -18*turn - 19*back
     # 奶油白下半脸与鼻梁相连，耳尖和两颊保留橘色。
-    p.path([(-31, 14), (-29, 7, nose-7, 12, nose-4, 3),
-            (nose, -7, nose, -7, nose+4, 3), (nose+8, 12, 26, 7, 31, 14),
-            (25, 23, 12, 26, 0, 26), (-13, 26, -26, 23, -31, 14)], CREAM)
-    p.line(silhouette, 2.6)
+    cheek = 31 - 60*smooth(back/.82)
+    if back < .12:
+        p.path([(-31, 14), (-29, 7, nose-7, 12, nose-4, 3),
+                (nose, -7, nose, -7, nose+4, 3), (nose+8, 12, 26, 7, 31, 14),
+                (25, 23, 12, 26, 0, 26), (-13, 26, -26, 23, -31, 14)], CREAM)
+    else:
+        p.path([(-31, 14), (-29, 7, nose-4, 9, nose-2, 4),
+                (nose, 0, nose+2, 1, nose+4, 5), (nose+8, 12, cheek, 9, cheek, 14),
+                (cheek*.85, 22, -22, 32-10*back, -31, 14)], CREAM)
+    if back < .35:
+        p.line(silhouette[9:13], 1.5, "#8d483a")
     for side in (-1, 1):
-        if side < 0 and turn > .77:
+        if side < 0 and (turn > .77 or back > .1):
             continue
-        x = -15*turn + side*(13 - turn*2)
-        k = 1 - .5*turn if side == -1 else 1
+        x = -15*turn + side*(13 - turn*2) - 36*back
+        k = max(.05, 1-smooth((turn-.48)/.3)) if side == -1 else 1-.72*back
         eye(p.local(x, 1, sx=side*k), mood)
         p.oval(x + 4*side, 9.2, 4.35*k, 2.15, PINK)
         p.line([(side*25, 11), (side*33, 10)], 1.25)
         p.line([(side*24, 14), (side*30, 16)], 1.2)
-    muzzle(p.local(nose, 7), mouth)
+    if back < .64:
+        muzzle(p.local(nose, 7, sx=1-.75*back), mouth)
 
 
 def tail(p, root, bend, curl, tip):
-    # 同一条曲线决定弯曲、环纹和挂件位置；根部藏到身体背后。
     pts = curve(root, bend, curl, tip, 36)
-    p.line(pts, 16)
+    p.line(pts[4:], 14.6, "#b85f31")
     p.line(pts, 11.6, GOLD)
-    for i in (11, 21, 31):
-        p.line(pts[i-3:i+1], 11.6, STRIPE)
+    for i in (9, 19, 29):
+        p.line(pts[i-2:i+1], 11.6, STRIPE)
     p.line(pts[34:], 11.6, CREAM)
     return tuple(round(v) for v in p.at(*tip))
-
-
-def wag(p, root, t, up=0, drop=0):
-    return tail(p, root, (120, root[1]+6), (78+8*sin(t), 9-up+drop),
-                (108+4*sin(t), 36+5*cos(t)-up+drop))
 
 
 def body(p, w, h, bib=-.37):
@@ -210,8 +222,10 @@ def body(p, w, h, bib=-.37):
     for x in (.05, .36):
         q.path([(x-.14, -.96+.54*x*x), (x-.04, -.17, x+.05, -.23, x+.12, -.94+.6*x*x)], STRIPE)
     if bib is not None:
-        q.oval(bib, .15, .46, .7, CREAM)
-    q.oval(0, 0, 1, 1, None, LINE)
+        q.oval(bib, .14, .46, .7, CREAM)
+
+
+PAD_EDGE = "#954e41"
 
 
 def bell(p, x, y):
@@ -222,225 +236,184 @@ def bell(p, x, y):
     p.line([(x, y+2), (x, y+3)], 1.7)
 
 
-def paw(p, x, y, pad=False, far=False):
-    if pad:
-        p.oval(x, y, 8.5, 8.6, CREAM, 2.1)
-        p.oval(x, y+2.4, 4, 3, ROSE)
+def paw(p, x, y, pad=0, far=False):
+    # 白袜连到腿上；不沿腕部描一整圈。
+    col = MILK if far else CREAM
+    q = p.local(x, y, sy=1+.45*pad)
+    q.oval(0, 0, 7.4+pad, 5.7, col)
+    q.line([(-7, 1), (-5, 7, 5, 7, 7, 1)], 1.25, PAD_EDGE)
+    if pad > .15:
+        q.oval(0, 1.5, 4*pad, 2.1*pad, ROSE)
         for j in (-1, 0, 1):
-            p.oval(x+4*j, y-4+abs(j)*1.3, 1.55, 1.95, PINK)
+            q.oval(4*j, -2.6+abs(j), 1.55*pad, 1.4*pad, PINK)
     else:
-        p.oval(x, y, 7.35, 5.65, MILK if far else CREAM, 2.15)
-        for dx in (-3, 0):
-            p.line([(x+dx, y+1.9), (x+dx+.3, y+4.7)], 1.05, "#9d6252")
+        for dx in (-2, 1):
+            q.line([(dx, 2.4), (dx+.3, 4.6)], .9, PAD_EDGE)
 
 
-def leg(p, root, foot, far=False, pad=False):
+def leg(p, root, foot, far=False, pad=0, bend=0):
     x, y = root
     u, v = foot
-    pts = [root, (mix(x, u, .48)+1, mix(y, v, .55)), (u, v)]
-    p.line(pts, 14.5)
-    p.line(pts, 10.3, SHADE if far else GOLD)
+    tone = SHADE if far else GOLD
+    pts = curve(root, (x+bend, y+6), (u+bend, v-6), foot)
+    p.line(pts[4:], 13.2, "#c46836" if not far else STRIPE)
+    p.line(pts, 11.6, tone)
+    p.oval(x, y+2, 7, 8, tone)
+    p.line(pts[13:], 11.4, MILK if far else CREAM)
     paw(p, u, v, pad, far)
 
 
-def sit(p, name, i, t):
-    breath = 1.7*sin(t)
-    x, y, tilt, ears, mood, mouth = 48, 49+breath, 0, 0, "open", 0
-    reach = (0, .55, 1, 1, .64, .16)[i] if name in ("Left", "Right", "Both") else 0
-    lick = (0, .45, .95, 1, .9, 1, .8, .32)[i] if name == "Lick" else 0
-    if reach:
-        y -= 5*reach
-        tilt = {"Left": -6, "Right": 6, "Both": 0}[name] * reach
-        mood = "wide" if reach > .5 else "open"
-    elif name == "Listen":
-        tilt = 14*sin(t)
-        ears, mood = -4*cos(t), "wide"
-    elif lick:
-        tilt, y, mood = -10*lick, y+6*lick, "smile"
-        mouth = "lick" if i in (3, 5) else 0
-    elif name == "Meow":
-        mouth = (0, 1, 3, 4, 4, 2, 1, 0)[i]
-        y -= mouth*2
-        mood = "smile" if mouth > 2 else "open"
-        if mouth:
-            heart(p, 89, 44-i*2, .75+mouth*.1)
-    elif name == "Loading":
-        tilt, y, mood = 5*sin(t), y+8, "squint"
-        for j in range(8):
-            a = tau*j/8
-            k = (i-j) % 8
-            p.oval(49+10*cos(a), 17+9*sin(a), 3.5-k*.3, 3.5-k*.3,
-                   HONEY if k < 2 else JADE, 1)
-    elif i in (7, 8):
-        mood = "squint" if i == 7 else "sleep"
-    tip = wag(p, (79, 94), t, up=reach*5)
-    body(p.local(63, 85+breath*.4, -20), 28, 29)
-    p.oval(82, 97, 14, 14, GOLD, LINE)
-    paw(p, 81, 108)
-    bell(p, 51, y+28)
-    head(p.local(x, y, tilt), -1/6, mood, mouth, ears)
-    for j in (-1, 1):
-        up = reach if name == "Both" or name == ("Left" if j < 0 else "Right") else 0
-        root = (51+j*10, 89+breath)
-        foot = (51+j*10 + j*26*up, 110 - (46+3*cos(t))*up)
-        if lick and j == -1:
-            foot = (41-4*lick, 110-32*lick)
-        leg(p, root, foot, pad=up > .5 or (lick > .7 and j == -1))
-        if up == 1:
-            star(p, foot[0]+j*5, foot[1]-16, 4+cos(t))
-    return tip
+def pose(p, angle=0, t=0, *, gait="", sit=0, down=0, stretch=0, leap=0,
+         crouch=0, reach=0, mood="open", mouth=0, tilt=0, ears=0,
+         lift=0, lick=0, slap=0, which="", spin=0):
+    """局部坐标沿脊柱、跨肩两轴旋转到屏幕，按前后深度给四腿排序。
+    angle 由左向上为正，Turn 0/8/16/24 对应左/背/右/正。
+    """
+    c, s = cos(angle), sin(angle)
+    flank = abs(c)
+    walking, running = gait == "Walk", gait == "Run"
+    stride = cos(t) if running else 0
+    # 走路依次提脚，跑步收腿后蹬地腾空；胸、臀和脑袋略有相位差。
+    lift += (5.5*(1+stride) if running else 2*(1-cos(2*t)) if walking else 0)
+    lift += 19*leap - 8*reach - 12*crouch
+    bob = 1.5*sin(t) if walking or running else 0
+    bx = 64 + 5*c + stretch*5 - sit - s*bob
+    by = 80 - lift + stretch*3 + 5*sit + 15*down
+    w = 23 + 9*c*c + 4*stride + 5*reach - 4*crouch - 4*sit + 3*down
+    h = 20 + 7*s*s - 3*crouch - 3*stretch + 9*sit - down
+    hx = 64 - c*(24 + 1.6*stride) + s*bob + 8*sit + 3*down + 2*crouch
+    hy = 57 - 8*s - lift + 23*stretch + reach*13 + 29*down - 8*sit + 6*lick - 5*slap
+    yaw = -c*(1-5*sit/6-.65*down)
+    # 白尾尖随脊柱转到背面时落下，经过正面时越过耳朵上方。
+    root = (bx+21*c-5*sit, by+5*s-10*stretch)
+    tx = 64 + 44*c + 4*sin(t)
+    ty = 41 + 29*max(0,s) - 24*max(0,-s) + 5*(cos(t)-1)*c*c + 2*cos(t)*s*s
+    ty += (13+6*stride if running else 0)*c*c + 42*down - 5*slap - 7*stretch
+    ty += reach*22 + 10*crouch
+    bend = (64+54*c+31*s, root[1]+6+17*s)
+    curl = (64+14*c+8*sin(t)+34*s, 10+56*max(0,s)+12*max(0,-s)+38*down+14*stride+14*running)
+    tail_pts = (root, bend, curl, (tx, ty))
+    if s < .15:
+        tip = tail(p, *tail_pts)
+    face = p.local(hx, hy, tilt+8*stretch-9*reach,
+                   1-.09*flank+.06*crouch+.09*(sit+down), 1-.12*crouch-.15*down)
+    def draw_head():
+        if s < .35 and down < .7:
+            bell(p, hx+9*c-6*sit, hy+26+2*sit)
+        head(face, yaw, mood, mouth, ears+3*leap+5*down, max(0, s))
+    if s >= .45:
+        draw_head()
 
-
-def side(p, name, i, t, mood="open"):
-    """侧面：慢走的对角踏步、奔跑的收放、两种起跳共用肩胯骨架。"""
-    stride = lift = crouch = stretch = leap = reach = 0
-    running = name == "Run"
-    if name in ("Walk", "Run"):
-        stride = cos(t)
-        lift = 6*(1+stride) if running else 2*(1-cos(2*t))
-    elif name == "Stretch":
-        stretch = (1-cos(t))*.5
-        mood = "sleep" if stretch > .4 else "open"
-    elif name in ("Jump", "Pounce"):
-        crouch = (0, 1, .2, 0, 0, 0, .9, .1)[i]
-        leap = (0, 0, .48, 1, .95, .52, 0, 0)[i]
-        reach = leap if name == "Pounce" else 0
-        lift = (19*leap - 8*reach) - 12*crouch
-        mood = "wide" if leap else "squint" if crouch > .8 else "open"
-    else:
-        lift = 1.7*sin(t)
-    # 落地时压短身体，腾空时头、肩胯和四脚依次拉开。
-    bx = 69 + 5*stretch
-    by = 80 - lift + 3*stretch
-    spread = stride*4 if running else 0
-    width = 32 + spread + reach*5 - 4*crouch
-    hx = 40 - spread*.45 + 2*crouch
-    hy = 57 - lift + 23*stretch + reach*13
-    tip = wag(p, (90, by-10*stretch), t, 7*stretch,
-              14 + 6*stride if running else 22*reach + 10*crouch)
-    for far in (True, False):
-        z = -1 if far else 1
-        if not far:
-            body(p.local(bx, by, -22*stretch-10*reach), width, 20 - 3*crouch - 3*stretch)
-        for front in (False, True):
-            s = -1 if front else 1
+    legs = []
+    for axis in (-1, 1):  # 前、后
+        for across in (-1, 1):  # 两侧
+            depth = axis*s+across*c
+            front = axis < 0
+            rx = bx+(axis*(w-12)+across*4)*c - across*13*s
+            ry = by+5 + depth*3 - axis*7*stretch
+            z = 6*across
+            step = t + (tau/2 if across*axis < 0 else 0)
+            stride_x = 9*cos(step) if walking else axis*(13*stride + z) if running else 0
+            up = 8*max(0, sin(step)) if walking else 0
             if running:
-                dx = s*(15*stride + 6*z)
-                dy = lift + 7*abs(stride) + 4*sin(t)*s*z
-            else:
-                dx = z*(6 + s*9*stride)
-                dy = 8*max(0, sin(t)*z*s) if name == "Walk" else 0
-            root = (bx+s*(width-12)+4*z, by+4 - s*7*stretch)
-            x = bx+s*20 + dx + s*(15*reach + 5*leap)
-            y = 109 + z*2 - dy - 30*leap
+                up = lift + 5*abs(stride) + 4*sin(step) + 4*abs(s)*max(0, sin(step))
+            elif spin:
+                up = 5*max(0, sin(step))*spin
+            x = bx + (axis*20+z+stride_x+axis*19*reach)*c - across*15*s
+            y = 109 + 2*depth - 8*abs(s) + 6*axis*s - up - 30*leap
+            pad = smooth((up-8)/8)*abs(s) if running and depth > 0 else 0
             if front:
-                x -= 28*stretch + 7*reach
-                y += 7*reach - 4*z*leap
-            if not (front and not far and reach > .4):
-                leg(p, root, (x, y), far)
-    bell(p, hx+9, hy+26)
-    head(p.local(hx, hy, 8*stretch - 9*reach, .91+.06*crouch, 1-.12*crouch),
-         -1, mood, ears=3*leap)
-    if reach > .4:
-        leg(p, (55, by+14), (42-27*reach, 108-19*reach))
+                x -= 28*stretch + 16*down + 10*reach
+                y += 7*reach - 4*across*leap
+                rx, ry = mix(rx, 51+across*10, sit), mix(ry, 89-lift, sit)
+                x, y = mix(x, 51+across*10, sit), mix(y, 110, sit)
+                if which in ("Both", "Left" if across < 0 else "Right"):
+                    x += across*26*slap
+                    y -= 46*slap
+                    pad = slap
+                if across < 0 and lick:
+                    x -= 4*lick
+                    y -= 33*lick
+                    pad = lick
+            else:
+                rx, ry = mix(rx, 79+across*3, sit), mix(ry, 96, sit)
+                x, y = mix(x, 79+across*2, sit), mix(y, 108, sit)
+            legs.append((depth, front, (rx, ry), (x, y), pad))
+
+    # 肩和腿不单独包边。脚先于脸绘制，只有抬爪和扑击时压到脸前。
+    for layer in (0, 1, 2):
+        if layer == 1:
+            body(p.local(bx, by, -22*stretch-10*reach-18*sit-16*s*c,
+                         sx=1 if c >= 0 else -1), w, h, None if s > .35 else -.37*flank)
+            if sit:
+                p.oval(82, 95, 13*sit, 14*sit, GOLD)
+        if layer == 2:
+            if s >= .15:
+                tip = tail(p, *tail_pts)
+            if s < .45:
+                draw_head()
+        for depth, front, start, end, pad in sorted(legs):
+            raised = front and (slap*pad or lick*pad or reach)
+            z = 2 if raised else int(depth >= 0 or (front and sit > .5))
+            if layer == z:
+                leg(p, start, end, depth < 0 and layer == 0, pad, (-2 if front else 2)*c)
+                if slap > .8 and pad:
+                    star(p, end[0]+(5 if end[0]>51 else -5), end[1]-16, 4*slap)
     return tip
 
 
-def travel(p, up, diagonal, running, t, mood="open"):
-    """正、背、斜前、斜后。近侧爪后画，向上时尾巴压在背上。"""
-    spread = 1 if diagonal else 0
-    step = sin(t)
-    bounce = (5 if running else 2)*(1-cos(2*t))
-    sway = (3 if running else 1.8)*step
-    hx = 64 - 18*spread + sway
-    hy = (49 if up else 57+6*spread) - bounce
-    bx = 64+5*spread-sway
-    by = (80 if up else 76) - bounce
-    angle = (-28 if diagonal else 0) * (1 if up else -1)
-    if not up:
-        tip = tail(p, (bx+10, by), (126, by+2), (80, 13+5*step),
-                   (108+4*step, 36+4*cos(t)))
-    else:
-        head(p.local(hx, hy, sway, .94, 1), -.65*spread, back=True)
-    for near in (False, True):
-        if near:
-            body(p.local(bx, by, angle), 24, 30 if diagonal else 27, None if up else 0)
-        for j in (-1, 1):
-            # 走路交替踏步；跑步有双脚离地期，前探的脚掌露出肉垫。
-            phase = step*j if near else -step*j
-            lift = max(0, phase)*(11 if running else 8)
-            lateral = (13 if near else 19) * j
-            along = (11 if near else -11) * (1 if up else -1) * spread
-            x = bx + lateral + along
-            y = by + (10 if near else 2)
-            x2 = x + (phase*(10 if running else 6)*spread) + j*3
-            y2 = (110 if near else 99) - lift - (bounce if running else 0)
-            leg(p, (x, y), (x2, y2), not near, near and lift > 9)
-    if up:
-        tip = tail(p, (bx+4, by+5), (104, by+18), (119, 57+sway),
-                   (106+4*step, 53+9*cos(t)))
-    else:
-        bell(p, hx+5*spread, hy+27)
-        head(p.local(hx, hy, -sway, 1, 1-.05*abs(step)), -.56*spread, mood)
-    return tip
+VIEWS = {"": 0, "Up": 8, "Down": 24, "UpLeft": 4, "DownLeft": 28}
 
 
-def nest(p, name, i, t):
-    # 腰、腿先折，再把头搁上前爪。睡醒时反向站起，途中打呵欠。
-    f = (0, .1, .28, .5, .74, .92, 1, 1)
-    down = 1 if name in ("Sleep", "SpinFall") else f[i if name == "Lie" else 7-i]
-    breath = (1-cos(t)) if name == "Sleep" else 0
-    y = 80+15*down-breath
-    x = 40+3*down
-    hy = 57 + 29*down - breath*.55
-    tip = wag(p, (89, y), t, drop=42*down)
-    leg(p, (82, y+2), (83, 108), True)
-    body(p.local(69, y), 32+3*down, 20-down)
-    leg(p, (93, y+4), (95-10*down, 111))
-    for j in (-1, 1):
-        leg(p, (51+j*5, y+4), (49+j*7 - 16*down, 110+j), j < 0)
-    mouth = (0, 1, 3, 4, 2, 0, 0, 0)[i] if name == "Wake" else 0
-    mood = "sleep" if down > .7 else "squint" if down > .2 else "open"
-    if name == "SpinFall":
-        mood = "dizzy"
-        hy += 4*cos(3*t)
-    if down < .65:
-        bell(p, x+8, hy+25)
-    head(p.local(x, hy, -7*down, .91+.09*down, 1-.15*down),
-         -.99+.65*down, mood, mouth, 5*down)
-    if name == "Sleep":
-        for j in range(2):
-            k = .8 + j*.3 + .07*cos(t)
-            z = p.local(62+15*j+3*sin(t), 43-16*j+3*cos(t), -10, k, k)
-            pts = [(-5, -5), (5, -5), (-5, 5), (5, 5)]
-            z.line(pts, 5)
-            z.line(pts, 2.2, LIGHT)
-    return tip
-
-
-def turn(p, name, i, t):
-    # 左、左后、后、右后、右、右前、前、左前。跌倒第 8 帧触地。
-    fall = name == "SpinFall"
-    if i >= 8 and fall:
-        tip = nest(p, "SpinFall", 7, t)
-        for j in range(3):
-            a = t*3 + tau*j/3
-            star(p, 42+29*sin(a), 42+8*cos(a), 6-j*.6)
-        return tip
-    if not fall:
-        heart(p, 64+3*sin(t), 11+1.5*cos(t), .78+.1*sin(t))
-    else:
-        # 转圈的速度线只在头顶出现，避开尾巴与身体。
-        p.line([(38, 17), (51, 10, 79, 10, 90, 18)], 2.4, JADE)
-        p.line([(52, 17), (62, 15, 73, 15, 78, 18)], 1.8, JADE)
-    yaw = range(8) if fall else (0, 1, 2, 3, 4, 5, 6, 6, 7, 0)
-    view = yaw[i]
-    mood = "dizzy" if fall else "smile"
-    if view in (3, 4, 5):
-        p = p.local(128, 0, sx=-1)
-    if view in (0, 4):
-        return side(p, "Walk", i, t, mood)
-    return travel(p, view < 4, view not in (2, 6), False, t, mood)
+def action(p, name, u):
+    t = tau*u
+    if name == "Turn":
+        return pose(p, t)
+    if name == "Settle":
+        return pose(p, t=t, sit=smooth(u))
+    if name.startswith(("Walk", "Run")):
+        gait = "Walk" if name.startswith("Walk") else "Run"
+        return pose(p, tau*VIEWS[name[len(gait):]]/32, t, gait=gait)
+    if name == "Idle":
+        return pose(p, t=t, lift=1.7*sin(t))
+    if name == "Stretch":
+        k = (1-cos(t))*.5
+        return pose(p, t=t, stretch=k, mood="sleep" if k > .4 else "open")
+    if name in ("Jump", "Pounce"):
+        leap = pulse(u, .16, .5, .84)
+        crouch = pulse(u, 0, .13, .26) + pulse(u, .74, .87, 1)
+        return pose(p, t=t, leap=leap, crouch=crouch, reach=leap if name == "Pounce" else 0,
+                    mood="wide" if leap else "squint" if crouch > .65 else "open")
+    if name in ("Lie", "Sleep", "Wake"):
+        f = smooth(u) if name == "Lie" else 1-smooth(u) if name == "Wake" else 1
+        if name == "Sleep":
+            for j in range(2):
+                k = .8 + j*.3 + .07*cos(t)
+                z = p.local(62+15*j+3*sin(t), 43-16*j+3*cos(t), -10, k, k)
+                pts = [(-5, -5), (5, -5), (-5, 5), (5, 5)]
+                z.line(pts, 4.6)
+                z.line(pts, 2.5, LIGHT)
+        return pose(p, t=t, down=f, tilt=-7*f, lift=(1-cos(t))*f,
+                    mouth=4*pulse(u, .05, .38, .7) if name == "Wake" else 0,
+                    mood="sleep" if f > .7 else "squint" if f > .2 else "open")
+    if name == "Roll":
+        return roll(p, t)
+    if name in ("PurrTurn", "SpinFall"):
+        if name == "PurrTurn":
+            heart(p, 64+3*sin(t), 15+2*cos(t), .78+.1*sin(t))
+            return pose(p, t, 4*t, mood="smile", spin=1)
+        phase = min(1, u*1.5)
+        f = smooth((u-.54)/.13)
+        if u < 2/3:
+            p.line([(38, 17), (51, 10, 79, 10, 90, 18)], 2.4, JADE)
+            p.line([(52, 17), (62, 15, 73, 15, 78, 18)], 1.8, JADE)
+        else:
+            for j in range(3):
+                a = t*3 + tau*j/3
+                star(p, 42+29*sin(a), 42+8*cos(a), 6-j*.6)
+        return pose(p, phase*tau, t*5, down=f, tilt=-8*f, spin=1-f,
+                    lift=-4*f*cos(6*t), mood="dizzy")
+    return sitting(p, name, u)
 
 
 def roll(p, t):
@@ -455,30 +428,62 @@ def roll(p, t):
     return tip
 
 
+def sitting(p, name, u):
+    t = tau*u
+    mood, mouth, tilt, ears = "open", 0, 0, 0
+    lift, lick, slap = -1.7*sin(t), 0, 0
+    if name in ("Left", "Right", "Both"):
+        slap = smooth(u/.36)*smooth((1-u)/.36)
+        tilt = {"Left": -6, "Right": 6, "Both": 0}[name]*slap
+        mood = "wide" if slap > .5 else "open"
+    elif name == "Listen":
+        tilt, ears, mood = 14*sin(t), -4*cos(t), "wide"
+    elif name == "Lick":
+        lick = smooth(u/.25)*smooth((1-u)/.25)
+        tilt = -10*lick
+        mood = "smile" if lick > .5 else "open"
+        mouth = "lick" if .3 < u < .45 or .55 < u < .7 else 0
+    elif name == "Meow":
+        mouth = 4*pulse(u, .05, .48, .9)
+        lift += 2*mouth
+        mood = "smile" if mouth > 2 else "open"
+        if mouth > .2:
+            heart(p, 88, 44-16*u, .45+mouth*.13)
+    elif name == "Loading":
+        tilt, lift, mood = 5*sin(t), lift-5, "squint"
+        for j in range(8):
+            a = tau*j/8+t
+            r = 3.5-j*.3
+            p.oval(49+10*cos(a), 18+8*sin(a), r, r, HONEY if j < 2 else JADE)
+    elif .6 < u < .75:
+        mood = "sleep" if .64 < u < .71 else "squint"
+    return pose(p, t=t, sit=1, lift=lift, slap=slap, lick=lick, which=name,
+                tilt=tilt, ears=ears, mood=mood, mouth=mouth)
+
+
 def frame(name, i, count):
     im = Image.new("RGBA", (S*SS, S*SS))
-    p = Pen(im)
-    t = tau*i/count
-    if name in ("Idle", "Walk", "Run", "Jump", "Pounce", "Stretch"):
-        tip = side(p, name, i, t)
-    elif name.startswith(("Walk", "Run")):
-        tip = travel(p, "Up" in name, name.endswith("Left"), name.startswith("Run"), t)
-    elif name in ("Lie", "Sleep", "Wake"):
-        tip = nest(p, name, i, t)
-    elif name in ("PurrTurn", "SpinFall"):
-        tip = turn(p, name, i, t)
-    elif name == "Roll":
-        tip = roll(p, t)
-    else:
-        tip = sit(p, name, i, t)
-    return im.resize((S, S), Image.Resampling.LANCZOS), tip
+    # 周期动画不重复末帧；过渡首尾与起止动作精确对齐，可直接倒放。
+    u = i / (count-1 if name in ("Settle", "Lie", "Wake") else count)
+    tip = action(Pen(im), name, u)
+    return outline(im).resize((S, S), Image.Resampling.LANCZOS), tip
+
+
+def outline(im):
+    # 所有肢体先合成，再沿整个剪影一次描边，不给关节画独立套圈。
+    border = im.getchannel("A").filter(ImageFilter.GaussianBlur(5)).point(
+        lambda a: 255 if a > 17 else 0)
+    out = Image.new("RGBA", im.size, INK)
+    out.putalpha(border)
+    out.alpha_composite(im)
+    return out
 
 
 def build():
     total = sum(count for _, count in STATES)
     data = bytearray(struct.pack("<4sI", b"SWA2", total))
     label, top = 164, 52
-    size = (label + S*max(n for _, n in STATES), top + S*len(STATES))
+    size = (label + S*10, top + S*len(STATES))
     sheet = Image.new("RGB", size, "#f0f4f4")
     draw = ImageDraw.Draw(sheet)
     font = ImageFont.load_default(size=17)
@@ -491,6 +496,7 @@ def build():
             draw.rectangle((0, y, size[0], y+S-1), "#fff7ea")
         draw.text((18, y+37), f"{state:02}   {name}", font=font, fill=INK)
         draw.text((18, y+65), f"{count} frames", font=font, fill=JADE)
+        samples = {round(j*(count-1)/9): j for j in range(10)}
         for i in range(count):
             im, (x_tip, y_tip) = frame(name, i, count)
             # 外缘留透明像素；尾尖必须落在白色末节实体上，不能靠坐标钳位掩盖越界。
@@ -502,7 +508,8 @@ def build():
                 raise ValueError(f"{name}[{i}] bad tail tip: {x_tip}, {y_tip}")
             data.extend(struct.pack("<BHHHH", state, S, S, x_tip, y_tip))
             data.extend(im.tobytes())
-            sheet.paste(im, (label+S*i, y), im)
+            if i in samples:
+                sheet.paste(im, (label+S*samples[i], y), im)
     (HERE / "sprites.bin").write_bytes(data)
     sheet.save(HERE / "preview.png")
     print("frames", total, "| sprites.bin", len(data))
@@ -513,7 +520,7 @@ def icon():
     # 独立透明猫头，不含身体或挂件。
     im = Image.new("RGBA", (S*SS, S*SS))
     head(Pen(im).local(48, 49), -1/6)
-    face = im.crop(tuple(x*SS for x in AVATAR))
+    face = outline(im).crop(tuple(x*SS for x in AVATAR))
     face.save(HERE / "icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48)])
 
 

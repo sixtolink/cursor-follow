@@ -4,47 +4,75 @@ use std::process::{Child, Command, Stdio};
 use std::ptr::null_mut;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use std::f32::consts::{PI, TAU};
+
+// pos 是屏幕上的身体中心，不是紧跟热点的窗口左上角。只允许追赶改变它。
 #[derive(Default)]
 pub struct Follow {
-    last: Option<(i32, i32)>,
+    last: Option<i64>,
     pos: (f32, f32),
+    yaw: f32,
+    aim: f32,
+    gaze: (f32, f32),
     pub direction: (f32, f32),
+    pub walking: bool,
+    pub looking: bool,
+}
+
+fn angle_delta(from: f32, to: f32) -> f32 {
+    (to - from + PI).rem_euclid(TAU) - PI
 }
 
 impl Follow {
+    pub fn turning(&self) -> bool { angle_delta(self.yaw, self.aim).abs() > 0.16 }
+
+    pub fn turn_index(&self) -> usize {
+        ((self.yaw * 32.0 / TAU).round() as i32).rem_euclid(32) as usize
+    }
+
+    pub fn center(&self) -> (f32, f32) { self.pos }
+
     pub fn update(&mut self, point: (i32, i32), screen: (i32, i32, i32, i32),
-                  size: i32, speed: i32) -> (i32, i32) {
-        let (px, py) = point;
-        let first = self.last.is_none();
-        if let Some((x, y)) = self.last {
-            let (dx, dy) = ((px - x) as f32, (py - y) as f32);
-            let dist = dx.hypot(dy);
-            if dist >= 2.0 {
-                let a = (dist / 24.0).clamp(0.38, 1.0);
-                let vx = self.direction.0 * (1.0 - a) + dx / dist * a;
-                let vy = self.direction.1 * (1.0 - a) + dy / dist * a;
-                let len = vx.hypot(vy);
-                self.direction = if len < 0.15 { (dx / dist, dy / dist) } else { (vx / len, vy / len) };
-                self.last = Some(point);
-            }
-        } else {
-            self.last = Some(point);
-            self.direction = (-1.0, 0.0);
-        }
+                  size: i32, speed: i32, now: i64) -> (i32, i32) {
+        let (x, y) = (point.0 as f32, point.1 as f32);
         let (left, top, right, bottom) = screen;
         let w = size as f32;
-        let (dx, dy) = self.direction;
-        let x = px as f32 - w * (0.5 + 0.42 * dx);
-        let y = py as f32 - w * (0.5 + 0.42 * dy - 0.12 * dx.abs());
-        let k = if first { 1.0 } else { [0.15, 0.28, 0.50][speed as usize] };
-        let approach = |a: f32, b: f32, lo: i32, hi: i32| {
-            let next = a + (b - a) * k;
-            // 远距离移屏后不让小猫留在上一块屏幕。
-            next.clamp(b - w * 1.5, b + w * 1.5).clamp(lo as f32, (hi - size).max(lo) as f32)
-        };
-        self.pos.0 = approach(self.pos.0, x, left, right);
-        self.pos.1 = approach(self.pos.1, y, top, bottom);
-        (self.pos.0.round() as i32, self.pos.1.round() as i32)
+        let r = w * 0.5;
+        let fit = |p: f32, lo: i32, hi: i32| p.clamp(lo as f32 + r, (hi - size).max(lo) as f32 + r);
+        let previous = self.last.replace(now);
+        let dt = (now - previous.unwrap_or(now)).clamp(1, 48) as f32;
+        if previous.is_none() {
+            self.pos = (x + 0.43 * w, y + 0.08 * w);
+            self.gaze = (x, y);
+        }
+        // 追赶用内外双阈值，停下后留出重新瞄准的小范围，防止边缘反复启停。
+        let (dx, dy) = (x - self.pos.0, y - self.pos.1);
+        let dist = dx.hypot(dy);
+        let stop = 0.43 * w;
+        self.walking = dist > if self.walking { stop + 0.8 } else { 0.68 * w };
+        if self.walking {
+            let rate = [100., 56., 28.][speed as usize];
+            let remaining = (dist - stop) * (-dt / rate).exp();
+            let gap = (stop + remaining).min(1.8 * w);
+            self.pos = (x - dx * gap / dist, y - dy * gap / dist);
+        }
+        self.pos = (fit(self.pos.0, left, right), fit(self.pos.1, top, bottom));
+
+        // 面向猫与热点的连线，穿过中心时保留原方向；用最短弧转向而非突然镜像。
+        let (vx, vy) = (self.pos.0 - x, self.pos.1 - y);
+        if vx.hypot(vy) > 0.09 * w {
+            let target = vy.atan2(vx);
+            if angle_delta(self.aim, target).abs() > 0.09 { self.aim = target; }
+        }
+        self.looking = (x - self.gaze.0).hypot(y - self.gaze.1) >= (0.055 * w).max(3.);
+        if self.looking { self.gaze = (x, y); }
+        if previous.is_none() { self.yaw = self.aim; }
+        let delta = angle_delta(self.yaw, self.aim);
+        let max_turn = dt * 0.014;
+        let turn = if delta.abs() < 0.015 { delta } else { delta * (1.0 - (-dt / 42.0).exp()) };
+        self.yaw = (self.yaw + turn.clamp(-max_turn, max_turn)).rem_euclid(TAU);
+        self.direction = (-self.yaw.cos(), -self.yaw.sin());
+        ((self.pos.0 - r).round() as i32, (self.pos.1 - r).round() as i32)
     }
 }
 
@@ -197,14 +225,59 @@ mod tests {
         let mut cat = Follow::default();
         let screen = (-1920, -200, 0, 880);
         let target = (-1340, 56);
-        cat.update((-1850, 210), screen, 96, 1);
-        for _ in 0..120 { cat.update(target, screen, 96, 1); }
-        let last = cat.update(target, screen, 96, 1);
-        assert_eq!(last, cat.update(target, screen, 96, 1));
+        cat.update((-1850, 210), screen, 96, 1, 0);
+        for i in 1..=120 { cat.update(target, screen, 96, 1, i * 16); }
+        let last = cat.update(target, screen, 96, 1, 2000);
+        assert_eq!(last, cat.update(target, screen, 96, 1, 2016));
         assert!(cat.direction.0 > 0.0);
-        let (x, y) = cat.update((-1, 879), screen, 96, 1);
+        let (x, y) = cat.update((-1, 879), screen, 96, 1, 2032);
         assert!(x + 96 <= 0 && y + 96 <= 880);
-        let (x, y) = cat.update((1, 2), (0, 0, 1920, 1080), 96, 1);
+        let (x, y) = cat.update((1, 2), (0, 0, 1920, 1080), 96, 1, 2048);
         assert!(x >= 0 && y >= 0);
+    }
+
+    #[test]
+    fn nearby_cursor_turns_the_cat_without_moving_its_feet() {
+        let mut f = Follow::default();
+        let bounds = (-1920, 0, 0, 1080);
+        let origin = f.update((-900, 260), bounds, 64, 1, 0);
+        let center = (origin.0 + 32, origin.1 + 32);
+        let mut facing = Vec::new();
+        for i in 1..=96 {
+            let a = std::f32::consts::TAU * i as f32 / 96.;
+            let pt = (center.0 - (26. * a.cos()) as i32, center.1 - (26. * a.sin()) as i32);
+            assert_eq!(origin, f.update(pt, bounds, 64, 1, i * 16));
+            assert!(!f.walking);
+            facing.push(f.turn_index());
+        }
+        facing.sort_unstable();
+        facing.dedup();
+        assert!(facing.len() >= 26, "only {} directions", facing.len());
+    }
+
+    #[test]
+    fn micro_jitter_and_deliberate_travel_have_separate_thresholds() {
+        let mut f = Follow::default();
+        let bounds = (0, 0, 1920, 1080);
+        let start = f.update((500, 400), bounds, 64, 1, 0);
+        for i in 1..100 {
+            let offset = ((i * 13) % 21) as i32 - 10;
+            assert_eq!(start, f.update((500 + offset, 400 - offset / 2), bounds, 64, 1, i * 16));
+            assert!(!f.walking);
+        }
+        let mut stop = start;
+        for i in 100..220 { stop = f.update((300, 400), bounds, 64, 1, i * 16); }
+        assert!(stop.0 < start.0 - 160);
+        assert!(!f.walking);
+        for i in 220..260 {
+            assert_eq!(stop, f.update((304, 405), bounds, 64, 1, i * 16));
+        }
+    }
+
+    #[test]
+    fn near_motion_only_turns() {
+        let mut f=Follow::default();
+        let p=f.update((500, 400),(0,0,1920,1080),64,1,0);
+        for _ in 0..12 { assert_eq!(p,f.update((505,404),(0,0,1920,1080),64,1,16)); }
     }
 }
