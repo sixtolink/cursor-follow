@@ -44,8 +44,8 @@ jobs:
             windows-*)
               cargo build --release --locked
               mkdir -p dist && cp target/release/swallow-follow.exe dist/MeowFollow.exe && cp README.md README.en.md LICENSE dist/
-              (cd dist && zip -qr "../MeowFollow-$tag-win-x64.zip" .)
-              (cd cursors && zip -qr "../Xiaoyugan-cursors-$tag.zip" .)
+              powershell -NoProfile -Command "Compress-Archive -Path dist\* -DestinationPath MeowFollow-$tag-win-x64.zip -Force"   # Windows runner 的 bash 没有 zip
+              powershell -NoProfile -Command "Compress-Archive -Path cursors\* -DestinationPath Xiaoyugan-cursors-$tag.zip -Force"
               ;;
             macos-*)
               cargo build --release --locked --target aarch64-apple-darwin
