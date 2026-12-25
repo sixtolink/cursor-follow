@@ -319,6 +319,7 @@ impl App {
                 if id == ID_QUIT { return Flow::Exit; }
             }
             Event::Hotkey(2) => { quit(d, &mut self.audio, &mut self.sync); return Flow::Exit; }
+            Event::Hotkey(_) => {} // 只注册了 1/2；其它 id 忽略（现状 match wp { 1 => …, 2 => …, _ => {} }）
             Event::Update => {
                 if update::STATE.load(Relaxed) == update::NEW {
                     if let Some(v) = update::VER.lock().ok().and_then(|g| g.clone()) { d.notify(i18n::update_title(), &i18n::update_new_tip(&v)); }

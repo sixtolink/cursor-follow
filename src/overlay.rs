@@ -1,6 +1,8 @@
 //! 覆盖层的纯逻辑部分：按键挂件精灵（SWAL）解析、把猫帧合成为预乘 BGRA 并叠加尾坠、尾坠摆动、挂件状态。
 //! 从 main.rs 拆出（docs/架构/平台抽象层.md §8 任务 4），数学未改；输出喂给 platform::Desktop::present。
 //! 仅尾巴上的可选按键指示器仍使用 SWAL。猫和托盘头像均为运行时矢量绘制。
+use crate::{cat, rig};
+
 pub const SPR: usize = 128;
 static MOUSE: &[u8] = include_bytes!("../sprites/mouse.bin");
 
@@ -145,6 +147,7 @@ pub fn pad_state(buttons: u32, wheel: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas;
 
     #[test]
     fn indicator_groups_buttons_and_wheel_are_intact() {

@@ -234,11 +234,13 @@ unsafe fn build_menu(items: &[MenuItem]) -> HMENU {
 impl Desktop for WinDesktop {
     fn run(&mut self, handler: &mut dyn FnMut(&mut dyn Desktop, Event) -> Flow) {
         DESK.with(|d| d.set(self as *mut WinDesktop as isize));
+        // 借用只在 run() 存活期有效：擦掉生命周期存进 thread_local，退出 run() 置回 None（与现状 DESKTOP 同构）。
+        let handler: &'static mut dyn FnMut(&mut dyn Desktop, Event) -> Flow = unsafe { std::mem::transmute(handler) };
         HANDLER.with(|h| h.set(Some(handler as *mut dyn FnMut(&mut dyn Desktop, Event) -> Flow)));
         IN_HANDLER.with(|c| c.set(false));
         QUEUED.with(|q| q.borrow_mut().clear());
         // 不重置 exiting：进入 run() 之前的首次 sync 若已无法确认解绑，WM_QUIT 已在队列里，第一轮 GetMessage 就会结束循环（现状）。
-        let mut msg: MSG = zeroed();
+        let mut msg: MSG = unsafe { zeroed() };
         while unsafe { GetMessageW(&mut msg, 0, 0, 0) } > 0 {
             // WM_TIMER 只在外层 GetMessage 循环里变成 Tick；菜单的嵌套循环把它交给 DefWindowProc，动画停住（现状）。
             if msg.message == WM_TIMER && msg.hwnd == self.msgw {
