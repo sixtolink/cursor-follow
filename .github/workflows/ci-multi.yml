@@ -1,7 +1,8 @@
 name: CI
 
-# 三平台持续集成：Windows 必须一直绿；macOS / Ubuntu 在平台抽象层落地（docs/架构/平台抽象层.md §8）之前预期为红，
-# 转绿即移植完成的验收信号。产物只做编译验证与手工试用，正式发版仍走 release.yml（推 v* 标签）。
+# 三平台持续集成：Windows 必须一直绿；macOS / Ubuntu 随平台抽象层落地（docs/架构/平台抽象层.md §8）转绿。
+# 产物只做编译验证与手工试用，正式发版仍走 release.yml（推 v* 标签）。Linux 产物按 ubuntu-22.04（glibc 2.35）基线编译，
+# 兼容 Ubuntu 22.04+ / Debian 12+ / Fedora / Arch / openSUSE。
 on:
   push:
     branches: [main, feat/macos]
@@ -81,9 +82,10 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # ubuntu-22.04 = glibc 2.35 基线：产物可在 Ubuntu 22.04+ / Debian 12+ / Fedora / Arch / openSUSE 直接运行（小林 2026-12-26 定）。
   ubuntu:
-    name: Ubuntu (ubuntu-latest, x86_64-unknown-linux-gnu)
-    runs-on: ubuntu-latest
+    name: Ubuntu (ubuntu-22.04, x86_64-unknown-linux-gnu)
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -1,4 +1,5 @@
-//! 单声道离线合成。渲染线程只写一个可覆盖的请求，合成和 WinMM 都在同一后台线程。
+//! 单声道离线合成。渲染线程只写一个可覆盖的请求，合成和平台的声音输出（platform::PcmSink：Windows PlaySoundW，
+//! mac/Linux cpal）都在同一后台线程；没有音频设备时猫照常运行、无声。
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
@@ -92,90 +93,26 @@ impl Drop for Audio {
 }
 
 fn run(inbox: &AtomicU16) {
-    let mut sound = Playback(None);
+    let mut sink = crate::platform::pcm_sink();
     let mut takes = [0u32; CUES.len()];
     loop {
         match inbox.swap(IDLE, Ordering::AcqRel) {
             IDLE => thread::park(),
             EXIT => break,
             STOP => {
-                sound.stop();
+                if let Some(sink) = sink.as_mut() { sink.stop(); }
             }
             request => {
                 let cue = CUES[(request & 0xff) as usize];
                 let take = &mut takes[cue as usize];
                 let pcm = synth(cue, (request >> 8) as u8, *take);
-                let data = wave(&pcm);
                 if inbox.load(Ordering::Acquire) == IDLE {
-                    sound.play(data);
+                    if let Some(sink) = sink.as_mut() { sink.play(&pcm, RATE as u32); }
                     *take = take.wrapping_add(1);
                 }
             }
         }
     }
-}
-
-// PlaySoundW 在 SND_MEMORY 模式下读取完整 RIFF，不访问磁盘，也不回退到系统提示音。
-#[link(name = "winmm")]
-extern "system" {
-    fn PlaySoundW(data: *const u16, module: isize, flags: u32) -> i32;
-}
-
-struct Playback(Option<Vec<u8>>);
-
-impl Playback {
-    fn play(&mut self, data: Vec<u8>) {
-        const SND_ASYNC: u32 = 1;
-        const SND_NODEFAULT: u32 = 2;
-        const SND_MEMORY: u32 = 4;
-        if !self.stop() {
-            return;
-        }
-        let flags = SND_ASYNC | SND_NODEFAULT | SND_MEMORY;
-        // SAFETY: data 由 wave 生成；移动 Vec 不移动其分配，成功时一直持有到同步停播。
-        if unsafe { PlaySoundW(data.as_ptr().cast(), 0, flags) } != 0 {
-            self.0 = Some(data);
-        }
-    }
-
-    fn stop(&mut self) -> bool {
-        // SAFETY: NULL + 同步模式终止本进程的异步声音。失败时保留旧内存，下次重试。
-        if self.0.is_some() && unsafe { PlaySoundW(std::ptr::null(), 0, 0) } == 0 {
-            return false;
-        }
-        self.0 = None;
-        true
-    }
-}
-
-impl Drop for Playback {
-    fn drop(&mut self) {
-        if !self.stop() {
-            // 驱动在退出时仍拒绝停止，宁可遗留最后一段内存也不能释放可能仍在读的地址。
-            std::mem::forget(self.0.take());
-        }
-    }
-}
-
-fn wave(pcm: &[i16]) -> Vec<u8> {
-    let size = 2 * pcm.len() as u32;
-    let mut data = Vec::with_capacity(44 + size as usize);
-    data.extend(b"RIFF");
-    data.extend((36 + size).to_le_bytes());
-    data.extend(b"WAVEfmt ");
-    data.extend(16u32.to_le_bytes());
-    data.extend(1u16.to_le_bytes()); // PCM
-    data.extend(1u16.to_le_bytes()); // mono
-    data.extend((RATE as u32).to_le_bytes());
-    data.extend((RATE as u32 * 2).to_le_bytes());
-    data.extend(2u16.to_le_bytes());
-    data.extend(16u16.to_le_bytes());
-    data.extend(b"data");
-    data.extend(size.to_le_bytes());
-    for x in pcm {
-        data.extend(x.to_le_bytes());
-    }
-    data
 }
 
 // 三次插值包络，起落两端斜率为 0。
@@ -382,17 +319,4 @@ mod tests {
         assert_eq!(pending.load(Ordering::Relaxed), EXIT);
     }
 
-    #[test]
-    fn in_memory_wave_header_and_samples_agree() {
-        let bytes = wave(&[0, 256, -2]);
-        let word = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
-        assert_eq!(&bytes[..4], b"RIFF");
-        assert_eq!(word(4) as usize + 8, bytes.len());
-        assert_eq!(&bytes[8..16], b"WAVEfmt ");
-        assert_eq!(word(24), RATE as u32);
-        assert_eq!(word(28), RATE as u32 * 2);
-        assert_eq!(&bytes[36..40], b"data");
-        assert_eq!(word(40), 6);
-        assert_eq!(&bytes[44..], &[0, 0, 0, 1, 254, 255]);
-    }
 }
