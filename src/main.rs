@@ -743,7 +743,7 @@ fn main() {
         AUTOSTART.store(ini_get("autostart", 0) != 0, Relaxed);
         SOUND.store(ini_get("sound", 1) != 0, Relaxed);
         VOLUME.store(setting("volume", &VOLUMES, 40), Relaxed);
-        REPLACE.store(ini_get("replace", 1) != 0, Relaxed);
+        REPLACE.store(ini_get("replace", 0) != 0, Relaxed); // 默认不替代指针：不盖用户自己的指针方案（小林 2026-12-26 定）
         i18n::init(ini_get("lang", 0));
     COAT.store(cat::coat(ini_get("coat", 0)).kind as i32, Relaxed);
         let hinst = GetModuleHandleW(null());
