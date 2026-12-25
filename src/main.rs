@@ -38,7 +38,7 @@ static BUTTONS: AtomicU32 = AtomicU32::new(0);          // 1 L 2 R 4 M 8 X1 16 X
 static WHEEL: AtomicI32 = AtomicI32::new(0);            // >0 上滚 <0 下滚，存到期时间(ms)
 static UNTIL: [AtomicI64; 8] = [const { AtomicI64::new(0) }; 8]; // 各行为到期时间
 static START: OnceLock<Instant> = OnceLock::new();
-static mut WIN: HWND = 0; static mut PAD: HWND = 0; static mut AUTOSTART: AtomicBool = AtomicBool::new(false);
+static mut WIN: HWND = 0; static mut AUTOSTART: AtomicBool = AtomicBool::new(false);
 static mut EXE: Vec<u16> = Vec::new();
 
 fn now_ms() -> i64 { START.get_or_init(Instant::now).elapsed().as_millis() as i64 }
@@ -50,15 +50,21 @@ fn ini_get(key: &str, def: i32) -> i32 {
 }
 fn ini_set(key: &str, val: i32) { unsafe { WritePrivateProfileStringW(wide("cat").as_ptr(), wide(key).as_ptr(), wide(&val.to_string()).as_ptr(), ini_path().as_ptr()); } }
 
-struct Frames { state: Vec<u8>, data: Vec<&'static [u8]> }
+struct Frames { state: Vec<u8>, data: Vec<&'static [u8]>, anchor: Vec<(u16, u16)>, w: usize, h: usize }
+/// SWAL：每帧 state+w+h+RGBA；SWA2：每帧 state+w+h+尾巴锚点 ax,ay+RGBA。
 fn parse() -> Frames { parse_of(SPRITES) }
 fn parse_of(B: &'static [u8]) -> Frames {
-    assert_eq!(&B[0..4], b"SWAL");
+    let v2 = &B[0..4] == b"SWA2";
+    assert!(v2 || &B[0..4] == b"SWAL", "bad sprite magic");
     let n = u32::from_le_bytes(B[4..8].try_into().unwrap()) as usize;
-    let mut p = 8; let mut state = Vec::new(); let mut data = Vec::new();
-    for _ in 0..n { let st = B[p]; let w = u16::from_le_bytes(B[p + 1..p + 3].try_into().unwrap()) as usize; let h = u16::from_le_bytes(B[p + 3..p + 5].try_into().unwrap()) as usize;
-        p += 5; let len = w * h * 4; state.push(st); data.push(&B[p..p + len]); p += len; }
-    Frames { state, data }
+    let mut p = 8; let mut state = Vec::new(); let mut data = Vec::new(); let mut anchor = Vec::new(); let mut fw = 0; let mut fh = 0;
+    for _ in 0..n {
+        let st = B[p]; let w = u16::from_le_bytes(B[p + 1..p + 3].try_into().unwrap()) as usize; let h = u16::from_le_bytes(B[p + 3..p + 5].try_into().unwrap()) as usize;
+        p += 5;
+        let (ax, ay) = if v2 { let x = u16::from_le_bytes(B[p..p + 2].try_into().unwrap()); let y = u16::from_le_bytes(B[p + 2..p + 4].try_into().unwrap()); p += 4; (x, y) } else { (w as u16 - 10, h as u16 / 2) };
+        let len = w * h * 4; state.push(st); data.push(&B[p..p + len]); anchor.push((ax, ay)); p += len; fw = w; fh = h;
+    }
+    Frames { state, data, anchor, w: fw, h: fh }
 }
 struct Layer { hdc: HDC, bmp: HBITMAP, bits: *mut u8, w: i32, h: i32 }
 unsafe impl Send for Layer {}
@@ -75,30 +81,42 @@ impl Layer {
         UpdateLayeredWindow(hwnd, screen, &mut dst, &mut size, self.hdc, &mut src, 0, &mut blend, ULW_ALPHA); ReleaseDC(0, screen); } }
     fn pixels(&self) -> &mut [u8] { unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h * 4) as usize) } }
 }
-fn blit(layer: &Layer, frame: &[u8], mirror: bool) {
+/// 猫帧（128×128）双线性缩放到图层；mirror=true 面向右；mouse=Some(帧, 摆角) 时把鼠标精灵挂在尾巴锚点上。
+fn blit(layer: &Layer, frame: &[u8], anchor: (u16, u16), mirror: bool, mouse: Option<(&[u8], f32)>, mouse_w: usize, mouse_h: usize) {
     let (w, h) = (layer.w as usize, layer.h as usize); let scale = SPR as f32 / w as f32;
-    let px = |x: usize, y: usize, c: usize| -> f32 { frame[(y * SPR as usize + x) * 4 + c] as f32 };
     let out = layer.pixels();
+    let px = |x: usize, y: usize, c: usize| -> f32 { frame[(y * SPR as usize + x) * 4 + c] as f32 };
     for y in 0..h { let sy = ((y as f32 + 0.5) * scale - 0.5).clamp(0.0, (SPR - 1) as f32); let y0 = sy.floor() as usize; let y1 = (y0 + 1).min(SPR as usize - 1); let fy = sy - y0 as f32;
         for x in 0..w { let sx = ((x as f32 + 0.5) * scale - 0.5).clamp(0.0, (SPR - 1) as f32); let x0 = sx.floor() as usize; let x1 = (x0 + 1).min(SPR as usize - 1); let fx = sx - x0 as f32;
             let mut rgba = [0f32; 4];
             for (xx, yy, wg) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)] { for c in 0..4 { rgba[c] += px(xx, yy, c) * wg; } }
             let a = rgba[3] / 255.0; let xi = if mirror { w - 1 - x } else { x }; let o = (y * w + xi) * 4;
             out[o] = (rgba[2] * a) as u8; out[o + 1] = (rgba[1] * a) as u8; out[o + 2] = (rgba[0] * a) as u8; out[o + 3] = rgba[3] as u8; } }
-}
-
-
-/// 任意尺寸帧（fw×fh）双线性缩放到图层并写入预乘 BGRA。
-fn blit_sized(layer: &Layer, frame: &[u8], fw: usize, fh: usize) {
-    let (w, h) = (layer.w as usize, layer.h as usize); let sx = fw as f32 / w as f32; let sy = fh as f32 / h as f32;
-    let out = layer.pixels();
-    let px = |x: usize, y: usize, c: usize| -> f32 { frame[(y * fw + x) * 4 + c] as f32 };
-    for y in 0..h { let syy = ((y as f32 + 0.5) * sy - 0.5).clamp(0.0, (fh - 1) as f32); let y0 = syy.floor() as usize; let y1 = (y0 + 1).min(fh - 1); let fy = syy - y0 as f32;
-        for x in 0..w { let sxx = ((x as f32 + 0.5) * sx - 0.5).clamp(0.0, (fw - 1) as f32); let x0 = sxx.floor() as usize; let x1 = (x0 + 1).min(fw - 1); let fx = sxx - x0 as f32;
-            let mut rgba = [0f32; 4];
-            for (xx, yy, wg) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)] { for c in 0..4 { rgba[c] += px(xx, yy, c) * wg; } }
-            let a = rgba[3] / 255.0; let o = (y * w + x) * 4;
-            out[o] = (rgba[2] * a) as u8; out[o + 1] = (rgba[1] * a) as u8; out[o + 2] = (rgba[0] * a) as u8; out[o + 3] = rgba[3] as u8; } }
+    if let Some((mf, swing)) = mouse {
+        // 挂点：锚点（猫坐标 → 图层坐标，镜像时 x 翻转）；鼠标顶点挂在锚点上，按摆角绕挂点旋转；鼠标缩到猫的 0.42 倍
+        let ms = 0.42 * w as f32 / SPR as f32;
+        let mw = mouse_w as f32 * ms; let mh = mouse_h as f32 * ms;
+        let hx = if mirror { (SPR as f32 - anchor.0 as f32) } else { anchor.0 as f32 } * scale;
+        let hy = anchor.1 as f32 * scale;
+        let (sin, cos) = swing.to_radians().sin_cos();
+        // 鼠标顶点中心 = (hx, hy)；鼠标局部坐标：u ∈ [0,mw), v ∈ [0,mh)，顶点在 (mw/2, 0)
+        for ly in 0..layer.h { for lx in 0..layer.w {
+            let dx = lx as f32 + 0.5 - hx; let dy = ly as f32 + 0.5 - hy;
+            // 逆旋转
+            let u = dx * cos + dy * sin + mw / 2.0; let v = -dx * sin + dy * cos;
+            if u < 0.0 || v < 0.0 || u >= mw || v >= mh { continue; }
+            let sx = (u / ms) as usize; let sy = (v / ms) as usize;
+            let mi = (sy * mouse_w + sx) * 4; let ma = mf[mi + 3] as f32 / 255.0;
+            if ma <= 0.0 { continue; }
+            let o = ((ly * layer.w + lx) * 4) as usize;
+            let da = out[o + 3] as f32 / 255.0; let oa = ma + da * (1.0 - ma);
+            for (k, ch) in [(0usize, 2usize), (1, 1), (2, 0)] {
+                let src = mf[mi + ch] as f32 / 255.0 * ma; let dst = out[o + k] as f32 / 255.0 * da * (1.0 - ma);
+                out[o + k] = (255.0 * (src + dst) / oa) as u8;
+            }
+            out[o + 3] = (255.0 * oa) as u8;
+        } }
+    }
 }
 
 fn make_window(hinst: HINSTANCE, class: &str, w: i32, h: i32) -> HWND { unsafe {
@@ -131,14 +149,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 unsafe fn toggle_visible() {
     let v = !VISIBLE.load(Ordering::Relaxed); VISIBLE.store(v, Ordering::Relaxed);
-    if !v { ShowWindow(WIN, SW_HIDE); ShowWindow(PAD, SW_HIDE); }
-    else { ShowWindow(WIN, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(PAD, SW_SHOWNOACTIVATE); } }
+    if !v { ShowWindow(WIN, SW_HIDE); } else { ShowWindow(WIN, SW_SHOWNOACTIVATE); }
 }
 unsafe fn sub_item(menu: HMENU, id: usize, text: &str, checked: bool) { AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { 0 }, id, wide(text).as_ptr()); }
 unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | if VISIBLE.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_TOGGLE, wide("显示小猫（Ctrl+Alt+Shift+S）").as_ptr());
-    AppendMenuW(menu, MF_STRING | if SHOW_PAD.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_PAD, wide("鼠标按键指示器（指针旁的小鼠标）").as_ptr());
+    AppendMenuW(menu, MF_STRING | if SHOW_PAD.load(Ordering::Relaxed) { MF_CHECKED } else { 0 }, ID_PAD, wide("尾巴上的鼠标挂件（按键/滚轮会亮）").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let sm = CreatePopupMenu(); let sz = SIZE_PX.load(Ordering::Relaxed);
     for (i, s) in SIZES.iter().enumerate() { sub_item(sm, ID_SIZE0 + i, ["小", "中", "大", "特大"][i], *s == sz); }
@@ -185,7 +202,7 @@ unsafe fn restore_default_cursors() {
 unsafe fn handle_command(id: usize) {
     match id {
         ID_TOGGLE => toggle_visible(),
-        ID_PAD => { let v = !SHOW_PAD.load(Ordering::Relaxed); SHOW_PAD.store(v, Ordering::Relaxed); ini_set("mousepad", v as i32); if !v { ShowWindow(PAD, SW_HIDE); } else { ShowWindow(PAD, SW_SHOWNOACTIVATE); } }
+        ID_PAD => { let v = !SHOW_PAD.load(Ordering::Relaxed); SHOW_PAD.store(v, Ordering::Relaxed); ini_set("mousepad", v as i32); }
         ID_AUTOSTART => set_autostart(!AUTOSTART.load(Ordering::Relaxed)),
         ID_RESTORE => {
             SetForegroundWindow(WIN);
@@ -265,10 +282,8 @@ fn main() {
         SHOW_PAD.store(ini_get("mousepad", 1) != 0, Ordering::Relaxed); AUTOSTART.store(ini_get("autostart", 0) != 0, Ordering::Relaxed);
         let size0 = (SIZE_PX.load(Ordering::Relaxed) as f32 * dpi).round() as i32;
         let win = make_window(hinst, "MeowFollow", size0, size0);
-        let pw = (64.0 * dpi).round() as i32; let ph = (96.0 * dpi).round() as i32;
-        let pad = make_window(hinst, "MeowFollowPad", pw, ph);
         let msgw = make_msg_window(hinst, "MeowFollowTray");
-        WIN = win; PAD = pad;
+        WIN = win;
         RegisterHotKey(msgw, 1, (MOD_CONTROL | MOD_ALT | MOD_SHIFT) as u32, 'S' as u32);
         RegisterHotKey(msgw, 2, (MOD_CONTROL | MOD_ALT | MOD_SHIFT) as u32, 'Q' as u32);
         let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), hinst, 0);
@@ -278,15 +293,15 @@ fn main() {
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32; nid.hWnd = msgw; nid.uID = 1; nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; nid.uCallbackMessage = WM_TRAY; nid.hIcon = hicon;
         let tip: Vec<u16> = "喵随".encode_utf16().collect(); nid.szTip[..tip.len()].copy_from_slice(&tip);
         Shell_NotifyIconW(NIM_ADD, &nid);
-                ShowWindow(win, SW_SHOWNOACTIVATE); if SHOW_PAD.load(Ordering::Relaxed) { ShowWindow(pad, SW_SHOWNOACTIVATE); }
-        let bird_layer = Layer::new(size0, size0); let pad_layer = Layer::new(pw, ph);
+                ShowWindow(win, SW_SHOWNOACTIVATE);
+        let bird_layer = Layer::new(size0, size0);
         thread::spawn(move || {
             let fr = &frames; let dpi = dpi; let ms = &mouse;
             let mut pad_state = 100u8; let mut pad_frame = 0usize; let mut pad_at = Instant::now(); let mut pad_last: Option<(u8, usize)> = None;
             let mut layer = bird_layer; let mut cur_size = size0;
             let mut pos = (0f32, 0f32); let mut have = false;
             let mut facing_right = false; let mut state = 0u8; let mut frame = 0usize; let mut last_frame_at = Instant::now();
-            let mut last_presented: Option<(usize, bool)> = None;
+            let mut last_presented: Option<(usize, bool)> = None; let mut prev_anchor: f32 = 118.0;
             loop {
                 if QUIT.load(Ordering::Relaxed) { break }
                 let want = (SIZE_PX.load(Ordering::Relaxed) as f32 * dpi).round() as i32;
@@ -311,11 +326,8 @@ fn main() {
                 pos.0 += (desired.0 - pos.0) * k; pos.1 += (desired.1 - pos.1) * k;
                 if VISIBLE.load(Ordering::Relaxed) {
                     let (x, y) = (pos.0.round() as i32, pos.1.round() as i32);
-                    if last_presented != Some((frame, facing_right)) {
-                        let idx = fr.state.iter().enumerate().filter(|(_, s)| **s == state).nth(frame).map(|(i, _)| i).unwrap_or(0);
-                        blit(&layer, fr.data[idx], facing_right); layer.present(win, x, y); last_presented = Some((frame, facing_right));
-                    } else { SetWindowPos(win, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
-                    // 鼠标本体（精灵）：滚轮 > 按键 > 空闲；按住停在末帧，空闲/滚轮循环
+                    let idx = fr.state.iter().enumerate().filter(|(_, s)| **s == state).nth(frame).map(|(i, _)| i).unwrap_or(0);
+                    // 鼠标挂件状态：滚轮 > 按键 > 空闲；按住停在末帧，空闲/滚轮循环
                     let wv = WHEEL.load(Ordering::Relaxed); let b = BUTTONS.load(Ordering::Relaxed);
                     let wheel_now: u8 = if wv > 0 && wv as i64 > t { 106 } else if wv < 0 && -(wv as i64) > t { 107 } else { 0 };
                     let ps: u8 = if wheel_now != 0 { wheel_now } else if b & 1 != 0 { 101 } else if b & 2 != 0 { 102 } else if b & 4 != 0 { 103 } else if b & 8 != 0 { 104 } else if b & 16 != 0 { 105 } else { 100 };
@@ -323,14 +335,17 @@ fn main() {
                     let pcnt = ms.state.iter().filter(|s| **s == pad_state).count();
                     let pfps = if pad_state == 100 { 5.0 } else { 16.0 };
                     if pad_at.elapsed().as_secs_f32() * 1000.0 >= 1000.0 / pfps { pad_frame += 1; pad_at = Instant::now(); if pad_frame >= pcnt { pad_frame = if pad_state >= 101 && pad_state <= 105 { pcnt - 1 } else { 0 }; } }
-                    if SHOW_PAD.load(Ordering::Relaxed) {
-                        if pad_last != Some((pad_state, pad_frame)) {
-                            let idx = ms.state.iter().enumerate().filter(|(_, s)| **s == pad_state).nth(pad_frame).map(|(i, _)| i).unwrap_or(0);
-                            blit_sized(&pad_layer, ms.data[idx], 64, 96);
-                            pad_layer.present(pad, pt.x + (16.0 * dpi) as i32, pt.y + (18.0 * dpi) as i32);
-                            pad_last = Some((pad_state, pad_frame));
-                        } else { SetWindowPos(pad, 0, pt.x + (16.0 * dpi) as i32, pt.y + (18.0 * dpi) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
-                    }
+                    let midx = ms.state.iter().enumerate().filter(|(_, s)| **s == pad_state).nth(pad_frame).map(|(i, _)| i).unwrap_or(0);
+                    // 摆角：由本帧与上一帧锚点的水平位移决定（尾巴往哪甩，挂件往反方向摆一点）
+                    let an = fr.anchor[idx];
+                    if last_presented != Some((frame, facing_right)) {
+                        let dxa = an.0 as f32 - prev_anchor; let swing = (-dxa * 2.2).clamp(-28.0, 28.0);
+                        blit(&layer, fr.data[idx], an, facing_right, if SHOW_PAD.load(Ordering::Relaxed) { Some((ms.data[midx], swing)) } else { None }, ms.w, ms.h);
+                        layer.present(win, x, y); last_presented = Some((frame, facing_right)); prev_anchor = an.0 as f32; pad_last = Some((pad_state, pad_frame));
+                    } else if pad_last != Some((pad_state, pad_frame)) && SHOW_PAD.load(Ordering::Relaxed) {
+                        blit(&layer, fr.data[idx], an, facing_right, Some((ms.data[midx], 0.0)), ms.w, ms.h);
+                        layer.present(win, x, y); pad_last = Some((pad_state, pad_frame));
+                    } else { SetWindowPos(win, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
                 }
                 Sleep(8);
             }
@@ -340,6 +355,6 @@ fn main() {
         Shell_NotifyIconW(NIM_DELETE, &nid);
         UnregisterHotKey(msgw, 1); UnregisterHotKey(msgw, 2);
         if hook != 0 { UnhookWindowsHookEx(hook); }
-        DestroyWindow(win); DestroyWindow(pad); DestroyWindow(msgw);
+        DestroyWindow(win); DestroyWindow(msgw);
     }
 }
