@@ -1,616 +1,526 @@
-"""喵随 · 小黑猫精灵与托盘图标生成器（ComfyUI 概念图版）。
-输出 sprites.bin（SWA2）、icon.ico、preview.png。用法：
-C:\\AI\\venv\\Scripts\\python.exe -X utf8 sprites\\gen_sprites.py
+r"""喵随 · 奶油橘白猫。Pillow 手绘，坐标为左上原点的 128×128 画布。
 
-状态（帧数）：0 待机 16 / 1 奔跑 12 / 2 扑抓 8 / 3 警觉 8 / 4 跳跃 8 /
-5 竖耳听 8 / 6 舔爪 8 / 7 伸懒腰 8。每帧 128×128 RGBA，面向左。
-鼻尖锚点 FACE 与 src/main.rs 的 FACE 保持一致。
-SWA2 每帧记录：u8 state + u16 w + u16 h + u16 ax + u16 ay + RGBA；
-ax/ay 是这一帧尾巴末节（尾尖圆头中心）在 128 坐标系里的位置。
+C:\AI\venv\Scripts\python.exe -X utf8 sprites\gen_sprites.py
+默认只生成 sprites.bin / preview.png；加 --icon 才会覆盖 icon.ico。
+SWA2：魔数 + u32 帧数；每帧 u8 状态、u16 宽/高/尾尖 x/y，再接直通 RGBA。
+状态号与主程序对应。向右行进由主程序镜像，坐姿首帧鼻尖 (45,56)。
 """
-import os, struct, math, io
-from PIL import Image, ImageDraw, ImageFilter, ImageChops, ImageFont
-import numpy as np
+import argparse
+from math import cos, sin, radians, tau
+from pathlib import Path
+import struct
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+from PIL import Image, ImageDraw, ImageFont
+
+HERE = Path(__file__).resolve().parent
 S, SS = 128, 4
-N = S * SS
-FACE = (20.0, 52.0)            # 鼻尖在精灵里的位置（与 src/main.rs FACE 同步）
-ANCH = (FACE[0] * SS, FACE[1] * SS)
+INK, LINE = "#432734", 2.3
+GOLD, HONEY, SHADE, STRIPE = "#ffb754", "#ffda76", "#ed8840", "#d9632d"
+CREAM, MILK, PINK, ROSE = "#fffbee", "#f5d6bd", "#ff9b9a", "#db5568"
+JADE, LIGHT = "#278995", "#89f0dc"
+AVATAR = (11, 12, 85, 86)
 
-# —— 颜色：按 ComfyUI 概念图（cat_00006_ / cat_00008_）——
-FUR_TOP = (95, 95, 101)        # 深灰黑毛，顶部微亮
-FUR_MID = (81, 81, 85)
-FUR_BOT = (64, 64, 69)
-OUTLINE = (35, 36, 38, 255)     # 柔和的深色线稿（不是白边）
-SHADOW = (14, 15, 18, 255)
-IRIS = (249, 216, 130, 255)    # 琥珀黄瞳
-IRIS_RIM = (210, 160, 64, 255)
-PUPIL = (25, 22, 25, 255)
-GLINT = (255, 253, 238, 255)
-SCLERA = (249, 244, 228, 255)
-NOSE = (224, 133, 148, 255)
-MOUTH = (42, 42, 46, 255)
-EAR_IN = (242, 172, 181, 255)  # 粉内耳
-EAR_IN_D = (190, 116, 132, 255)
-EYELINE = (42, 42, 46, 255)
-TOE = (58, 58, 63, 255)
-HILITE = (124, 124, 132)
-BLUSH = (242, 172, 181, 225)
+# 顺序就是 SWA2 的状态号；行进的四个投影视角与侧面共用相位。
+STATES = [
+    ("Sit", 12), ("Run", 8), ("Left", 6), ("Right", 6), ("Both", 6),
+    ("Listen", 8), ("Lick", 8), ("Stretch", 8), ("Idle", 8), ("Walk", 8),
+    ("Lie", 8), ("Sleep", 10), ("Wake", 8), ("Loading", 8), ("SpinFall", 12),
+    ("PurrTurn", 10), ("Meow", 8), ("Roll", 12), ("Jump", 8), ("Pounce", 8),
+    ("WalkUp", 8), ("WalkDown", 8), ("WalkUpLeft", 8), ("WalkDownLeft", 8),
+    ("RunUp", 8), ("RunDown", 8), ("RunUpLeft", 8), ("RunDownLeft", 8),
+]
 
 
-def sc(v):
-    return v * SS
+def mix(a, b, t):
+    return a + (b - a) * t
 
 
-def P(pts):
-    return [(x * SS, y * SS) for x, y in pts]
-
-
-def blank():
-    return Image.new('L', (N, N), 0)
-
-
-def ell(m, cx, cy, rx, ry):
-    ImageDraw.Draw(m).ellipse(
-        (round(sc(cx - rx)), round(sc(cy - ry)), round(sc(cx + rx)), round(sc(cy + ry))),
-        fill=255)
-
-
-def capsule(m, a, b, ra, rb=None):
-    """圆头胶囊，支持两端不同半径。"""
-    if rb is None:
-        rb = ra
-    x0, y0 = a
-    x1, y1 = b
-    dist = math.hypot(x1 - x0, y1 - y0)
-    steps = max(2, int(dist * SS / 2))
-    d = ImageDraw.Draw(m)
-    for i in range(steps + 1):
-        t = i / steps
-        x, y = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-        r = ra + (rb - ra) * t
-        d.ellipse((round(sc(x - r)), round(sc(y - r)), round(sc(x + r)), round(sc(y + r))), fill=255)
-
-
-def round_poly(m, pts, r):
-    d = ImageDraw.Draw(m)
-    d.polygon(P(pts), fill=255)
-    d.line(P(pts + [pts[0]]), fill=255, width=max(1, round(sc(2 * r))), joint='curve')
-    for x, y in pts:
-        d.ellipse((round(sc(x - r)), round(sc(y - r)), round(sc(x + r)), round(sc(y + r))), fill=255)
-
-
-def bez(p0, p1, p2, p3, n=44):
-    out = []
+def curve(a, b, c, d, n=16):
+    # 三次贝塞尔；末点同时供尾尖锚点使用。
+    pts = []
     for i in range(n + 1):
-        t = i / n
-        u = 1 - t
-        out.append((u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
-                    u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]))
-    return out
+        t, u = i / n, 1 - i / n
+        pts.append(tuple(u**3 * x + 3*u*u*t * y + 3*u*t*t * z + t**3 * w
+                         for x, y, z, w in zip(a, b, c, d)))
+    return pts
 
 
-def bez2(p0, p1, p2, n=12):
-    return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0],
-             (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1])
-            for t in [i / n for i in range(n + 1)]]
+class Pen:
+    """共享高分辨率画布；局部坐标可平移、转动、压扁和翻转。"""
+
+    def __init__(self, image, origin=(0, 0), dx=(1, 0), dy=(0, 1)):
+        self.draw = ImageDraw.Draw(image)
+        self.image, self.origin, self.dx, self.dy = image, origin, dx, dy
+
+    def at(self, x, y):
+        return tuple(o + x*a + y*b for o, a, b in zip(self.origin, self.dx, self.dy))
+
+    def local(self, x, y, angle=0, sx=1, sy=1):
+        a = radians(angle)
+        dx = tuple(sx * (u*cos(a) + v*sin(a)) for u, v in zip(self.dx, self.dy))
+        dy = tuple(sy * (v*cos(a) - u*sin(a)) for u, v in zip(self.dx, self.dy))
+        return Pen(self.image, self.at(x, y), dx, dy)
+
+    def path(self, points, fill=None, width=0, edge=INK):
+        """首对坐标为起点；其后每组 2 个数是直线，6 个数是三次曲线。"""
+        pts = [points[0]]
+        for p in points[1:]:
+            if len(p) == 2:
+                pts.append(p)
+            else:
+                pts.extend(curve(pts[-1], p[:2], p[2:4], p[4:])[1:])
+        coords = [(round(SS*x), round(SS*y)) for x, y in (self.at(*p) for p in pts)]
+        if fill:
+            self.draw.polygon(coords, fill)
+        if width:
+            w = round(width * SS)
+            self.draw.line(coords, edge, w, joint="curve")
+            r = w / 2 - .5
+            for x, y in (coords[0], coords[-1]):
+                self.draw.ellipse((x-r, y-r, x+r, y+r), edge)
+
+    def oval(self, x, y, rx, ry, fill, width=0, edge=INK):
+        self.path([(x + rx*cos(tau*i/40), y + ry*sin(tau*i/40)) for i in range(41)],
+                  fill, width, edge)
+
+    def line(self, points, width=LINE, color=INK):
+        self.path(points, width=width, edge=color)
 
 
-def add_tail(m, p0, p1, p2, p3, r0=6.8, r1=5.2):
-    pts = bez(p0, p1, p2, p3)
-    d = ImageDraw.Draw(m)
-    for i, (x, y) in enumerate(pts):
-        t = i / (len(pts) - 1)
-        r = r0 + (r1 - r0) * t + 0.5 * math.sin(math.pi * t)
-        d.ellipse((round(sc(x - r)), round(sc(y - r)), round(sc(x + r)), round(sc(y + r))), fill=255)
+def star(p, x, y, r, color=HONEY):
+    p.path([(x, y-r), (x+r*.33, y-r*.3), (x+r, y), (x+r*.33, y+r*.3),
+            (x, y+r), (x-r*.33, y+r*.3), (x-r, y), (x-r*.33, y-r*.3), (x, y-r)],
+           color, 1.4)
 
 
-def curve(d, pts, color, width):
-    d.line([(round(sc(x)), round(sc(y))) for x, y in pts], fill=color,
-           width=max(1, round(sc(width))), joint='curve')
+def heart(p, x, y, k):
+    p.local(x, y, -12, k, k).path([(0, -3), (-5, -11, -14, -2, 0, 7),
+                                  (14, -2, 5, -11, 0, -3)], PINK, 1.5)
 
 
-def draw_eye(d, cx, cy, mode='open'):
-    """概念图式的侧脸单眼：琥珀黄瞳、竖瞳、深色眼线。"""
-    if mode in ('closed', 'happy'):
-        curve(d, bez2((cx - 8.6, cy + 1.0), (cx - 1.5, cy + 5.2), (cx + 8.4, cy + 0.6)), OUTLINE, 2.2)
-        curve(d, [(cx + 8.2, cy + 0.8), (cx + 10.6, cy - 0.6)], OUTLINE, 1.3)
+def eye(p, mood):
+    if mood in ("smile", "sleep"):
+        v = -5 if mood == "smile" else 3.8
+        p.line([(-5, 1), (-2, 1+v, 2, 1+v, 5, 1)], 2.7)
+    elif mood == "dizzy":
+        p.line([(-3, -4), (4, 0), (-3, 4)], 2.6)
+    elif mood == "squint":
+        p.oval(0, 1, 5, 2.4, INK)
+        p.oval(-2, 0, 1, 1, CREAM)
+    else:
+        h = 8.8 if mood == "wide" else 7.7
+        p.oval(0, 0, 6.45, h, INK)
+        p.oval(0, 1, 5, h-2, JADE)
+        p.oval(0, h-3, 3.6, 1.85, LIGHT)
+        p.oval(-.4, -1.3, 4.6, h-2.35, "#281f34")
+        p.oval(-2, -3, 2.35, 2.45, "white")
+        p.oval(2.8, 1, 1.15, 1.2, "white")
+
+
+def muzzle(p, mouth):
+    if mouth == "lick":
+        p.path([(-3, 3), (-6, 12, 4, 14, 3, 3), (-3, 3)], PINK, 1.3)
+        p.line([(0, 5), (0, 8)], 1, ROSE)
+    elif mouth:
+        p.oval(0, 5+mouth, 5, 2.3+mouth, INK)
+        p.oval(0, 6+1.5*mouth, 3.3, 1+mouth*.4, PINK)
+    p.line([(-5, 3), (-4, 5, -1, 5, 0, 2), (1, 5, 4, 5, 5, 3)], 1.65)
+    p.path([(-3, 0), (-4, -2.2, 4, -2.2, 3, 0), (1.2, 3.4, -1.2, 3.4, -3, 0)],
+           "#fb7481", 1.25)
+
+
+def head(p, yaw=-.15, mood="open", mouth=0, ears=0, back=False):
+    """yaw=0 正面，-1 左侧；背面由 back 切换。p 的原点是头心。"""
+    if yaw > 0:
+        p = p.local(0, 0, sx=-1)
+    turn = abs(yaw)
+    # 轮廓连成一笔：耳根、额头、颊毛、下巴。
+    l, r = -24 + 5*turn - ears, 24 - 5*turn + ears
+    hi = -32 + abs(ears)*.7
+    silhouette = [(-30, -6), (-30, -15, l-4, hi-3, l, hi),
+                  (l+5, hi, -13, -25, -10, -22), (-4, -24, 4, -24, 10, -22),
+                  (14, -26, r-4, hi, r, hi), (r+4, hi-3, 30, -15, 30, -6),
+                  (34, 0, 34, 5, 32, 8), (34, 11), (31, 12), (32, 15),
+                  (26, 23, 13, 26, 0, 26), (-13, 26, -26, 23, -32, 15),
+                  (-31, 12), (-34, 11), (-32, 8), (-34, 5, -34, 0, -30, -6)]
+    p.path(silhouette, GOLD)
+    p.path([(-29, -8), (-19, -21, 8, -24, 26, -11), (13, -28, -21, -28, -29, -8)], HONEY)
+    for side, tip in ((-1, -l), (1, r)):
+        q = p.local(0, 0, sx=side)
+        if not back or (side < 0 and turn > .3):
+            q.path([(14, -19), (tip-3, hi+6, tip, hi+2, tip+1, hi+6),
+                    (tip+4, hi+12, 27, -12, 26, -10), (22, -15, 18, -17, 14, -19)],
+                   PINK, 1.35, STRIPE)
+            q.line([(tip-1, hi+9), (tip+1, hi+13)], 1.8, ROSE)
+        else:
+            q.path([(13, -20), (tip-1, hi+1), (27, -12)], SHADE)
+        q.path([(31, -6), (27, -4, 22, -3, 22, 0), (29, 0), (32, -1)], STRIPE)
+        q.path([(32, 3), (29, 5), (24, 5), (32, 8)], STRIPE)
+    # 额头三道火焰纹；转身时偏移。
+    for j in (-1, 0, 1):
+        x = 8*j - 8*turn
+        y = -22 + .018*x*x
+        length = (14 if back else 11) - abs(j)*4
+        p.path([(x-3.5, y), (x-2, y+length, x+2, y+length, x+3.5, y),
+                (x, y-1.4)], STRIPE)
+    if back:
+        p.path([(-29, 17), (-9, 21, 22, 17, 32, 10), (28, 28, -17, 31, -29, 17)], SHADE)
+        p.path([(-9, 25), (0, 20), (9, 25)], CREAM)
+        p.line(silhouette, 2.6)
         return
-    ex, ey, ix, iy, px, py = 8.5, 10.9, 6.5, 9.0, 2.4, 7.0
-    if mode == 'wide':
-        ex, ey, ix, iy, px, py = 9.0, 11.4, 6.9, 9.4, 2.0, 7.6
-    elif mode == 'focus':
-        px, py = 1.8, 7.8
-    d.ellipse((round(sc(cx - ex)), round(sc(cy - ey)), round(sc(cx + ex)), round(sc(cy + ey))), fill=OUTLINE)
-    d.ellipse((round(sc(cx - ex + 1.6)), round(sc(cy - ey + 1.6)), round(sc(cx + ex - 1.2)), round(sc(cy + ey - 1.6))), fill=SCLERA)
-    d.ellipse((round(sc(cx - ix + 1.0)), round(sc(cy - iy + 0.1)), round(sc(cx + ix + 1.0)), round(sc(cy + iy + 0.1))), fill=IRIS)
-    d.arc((round(sc(cx - ix + 1.0)), round(sc(cy - iy + 0.1)), round(sc(cx + ix + 1.0)), round(sc(cy + iy + 0.1))),
-          20, 160, fill=IRIS_RIM, width=max(1, round(sc(0.9))))
-    pcx, pcy = cx + 0.9, cy + 0.3
-    d.ellipse((round(sc(pcx - px)), round(sc(pcy - py)), round(sc(pcx + px)), round(sc(pcy + py))), fill=PUPIL)
-    d.ellipse((round(sc(pcx - px * 1.5)), round(sc(pcy - py * 0.62)), round(sc(pcx - px * 0.1)), round(sc(pcy - py * 0.19))), fill=GLINT)
-    d.ellipse((round(sc(pcx + px * 0.35)), round(sc(pcy + py * 0.46)), round(sc(pcx + px * 0.95)), round(sc(pcy + py * 0.70))),
-              fill=(255, 253, 238, 210))
-    # 上眼睑加粗 + 一点小睫毛
-    d.arc((round(sc(cx - ex)), round(sc(cy - ey)), round(sc(cx + ex)), round(sc(cy + ey))),
-          195, 345, fill=OUTLINE, width=max(1, round(sc(2.0))))
-    curve(d, [(cx + 5.8, cy - 9.4), (cx + 8.2, cy - 11.0)], OUTLINE, 1.2)
+    nose = -18*turn
+    # 奶油白下半脸与鼻梁相连，耳尖和两颊保留橘色。
+    p.path([(-31, 14), (-29, 7, nose-7, 12, nose-4, 3),
+            (nose, -7, nose, -7, nose+4, 3), (nose+8, 12, 26, 7, 31, 14),
+            (25, 23, 12, 26, 0, 26), (-13, 26, -26, 23, -31, 14)], CREAM)
+    p.line(silhouette, 2.6)
+    for side in (-1, 1):
+        if side < 0 and turn > .77:
+            continue
+        x = -15*turn + side*(13 - turn*2)
+        k = 1 - .5*turn if side == -1 else 1
+        eye(p.local(x, 1, sx=side*k), mood)
+        p.oval(x + 4*side, 9.2, 4.35*k, 2.15, PINK)
+        p.line([(side*25, 11), (side*33, 10)], 1.25)
+        p.line([(side*24, 14), (side*30, 16)], 1.2)
+    muzzle(p.local(nose, 7), mouth)
 
 
-def head(mode='open', ears=0.0, hup=0.0, mouth='closed'):
-    """返回（头部遮罩、旋转后的五官层）。ears 0 正常、1 竖耳；hup>0 抬头（绕鼻尖转）。"""
-    hm = blank()
-    le = [(21.8, 33.0), (26.6, 10.2 - 3.2 * ears), (39.0, 25.8)]
-    re = [(55.8, 25.8), (67.2, 9.4 - 3.2 * ears), (73.0, 33.0)]
-    round_poly(hm, le, 2.4)
-    round_poly(hm, re, 2.4)
-    ell(hm, 48.0, 49.0, 26.0, 23.4)
-    ell(hm, 27.2, 55.2, 10.0, 8.2)
-    # 脸颊的毛簇
-    round_poly(hm, [(67.8, 54.6), (79.0, 58.0), (69.0, 62.2)], 1.4)
-    round_poly(hm, [(64.8, 62.6), (76.0, 67.8), (66.2, 70.2)], 1.3)
+def tail(p, root, bend, curl, tip):
+    # 同一条曲线决定弯曲、环纹和挂件位置；根部藏到身体背后。
+    pts = curve(root, bend, curl, tip, 36)
+    p.line(pts, 16)
+    p.line(pts, 11.6, GOLD)
+    for i in (11, 21, 31):
+        p.line(pts[i-3:i+1], 11.6, STRIPE)
+    p.line(pts[34:], 11.6, CREAM)
+    return tuple(round(v) for v in p.at(*tip))
 
-    feat = Image.new('RGBA', (N, N), (0, 0, 0, 0))
-    d = ImageDraw.Draw(feat)
-    # 粉色内耳
-    left = [(25.4, 30.6), (27.5, 16.8 - 2.8 * ears), (35.4, 26.2)]
-    right = [(59.2, 26.2), (66.5, 15.8 - 2.8 * ears), (69.8, 30.6)]
-    for poly in (left, right):
-        d.polygon(P(poly), fill=EAR_IN)
-        d.line(P(poly + [poly[0]]), fill=EAR_IN_D, width=max(1, round(sc(0.9))), joint='curve')
-    curve(d, [(29.2, 24.4), (29.8, 19.4)], (250, 202, 207, 200), 0.8)
-    curve(d, [(63.5, 24.6), (64.8, 19.0)], (250, 202, 207, 200), 0.8)
-    draw_eye(d, 36.4, 45.7, mode)
-    # 腮红
-    bl = Image.new('RGBA', (N, N), (0, 0, 0, 0))
-    ImageDraw.Draw(bl).ellipse((round(sc(24.8)), round(sc(56.8)), round(sc(34.2)), round(sc(61.2))), fill=BLUSH)
-    bl = bl.filter(ImageFilter.GaussianBlur(0.45 * SS))
-    feat.alpha_composite(bl)
-    # 鼻子：椭圆左缘压 FACE.x = 20
-    d.ellipse((round(sc(20.0)), round(sc(49.6)), round(sc(26.6)), round(sc(54.3))), fill=NOSE)
-    if mouth == 'open':
-        d.ellipse((round(sc(20.8)), round(sc(55.2)), round(sc(26.0)), round(sc(59.6))), fill=(54, 30, 36, 255))
-        d.ellipse((round(sc(21.8)), round(sc(57.4)), round(sc(24.9)), round(sc(59.1))), fill=(226, 122, 140, 255))
+
+def wag(p, root, t, up=0, drop=0):
+    return tail(p, root, (120, root[1]+6), (78+8*sin(t), 9-up+drop),
+                (108+4*sin(t), 36+5*cos(t)-up+drop))
+
+
+def body(p, w, h, bib=-.37):
+    q = p.local(0, 0, sx=w, sy=h)
+    q.oval(0, 0, 1, 1, GOLD)
+    q.path([(-.93, .32), (-.65, .75, .8, .72, .96, .12),
+            (.84, 1.17, -.69, 1.33, -.93, .32)], SHADE)
+    for x in (.05, .36):
+        q.path([(x-.14, -.96+.54*x*x), (x-.04, -.17, x+.05, -.23, x+.12, -.94+.6*x*x)], STRIPE)
+    if bib is not None:
+        q.oval(bib, .15, .46, .7, CREAM)
+    q.oval(0, 0, 1, 1, None, LINE)
+
+
+def bell(p, x, y):
+    p.line([(x-11, y-4), (x-4, y-1, x+5, y-1, x+12, y-5)], 6)
+    p.line([(x-11, y-4), (x-4, y-1, x+5, y-1, x+12, y-5)], 3.2, JADE)
+    p.oval(x, y, 4.3, 4.3, "#ffdc59", 1.65)
+    p.oval(x-1, y-1, 1.3, 1.1, CREAM)
+    p.line([(x, y+2), (x, y+3)], 1.7)
+
+
+def paw(p, x, y, pad=False, far=False):
+    if pad:
+        p.oval(x, y, 8.5, 8.6, CREAM, 2.1)
+        p.oval(x, y+2.4, 4, 3, ROSE)
+        for j in (-1, 0, 1):
+            p.oval(x+4*j, y-4+abs(j)*1.3, 1.55, 1.95, PINK)
     else:
-        curve(d, bez2((23.2, 54.0), (23.2, 55.6), (23.2, 56.0), 8), MOUTH, 1.15)
-        curve(d, bez2((23.2, 56.0), (21.0, 57.0), (19.2, 55.8), 10), MOUTH, 1.15)
-        curve(d, bez2((23.2, 56.0), (25.4, 57.0), (27.2, 55.8), 10), MOUTH, 1.15)
-    # 脸颊毛流一小笔
-    curve(d, bez2((62.0, 58.0), (66.5, 60.5), (68.0, 64.5)), (55, 55, 60, 150), 0.9)
-
-    if abs(hup) > 0.01:
-        hm = hm.rotate(-hup, center=ANCH, resample=Image.BICUBIC)
-        feat = feat.rotate(-hup, center=ANCH, resample=Image.BICUBIC)
-        a = ImageChops.multiply(feat.getchannel('A'), hm)
-        feat.putalpha(a)
-    return hm, feat
+        p.oval(x, y, 7.35, 5.65, MILK if far else CREAM, 2.15)
+        for dx in (-3, 0):
+            p.line([(x+dx, y+1.9), (x+dx+.3, y+4.7)], 1.05, "#9d6252")
 
 
-def leg(root, foot, r1, r2=None, paw=None):
-    return {'pts': [root, foot], 'rs': [r1, r2 if r2 is not None else r1], 'paw': paw}
+def leg(p, root, foot, far=False, pad=False):
+    x, y = root
+    u, v = foot
+    pts = [root, (mix(x, u, .48)+1, mix(y, v, .55)), (u, v)]
+    p.line(pts, 14.5)
+    p.line(pts, 10.3, SHADE if far else GOLD)
+    paw(p, u, v, pad, far)
 
 
-_TAIL_TIP = (0.0, 0.0)
+def sit(p, name, i, t):
+    breath = 1.7*sin(t)
+    x, y, tilt, ears, mood, mouth = 48, 49+breath, 0, 0, "open", 0
+    reach = (0, .55, 1, 1, .64, .16)[i] if name in ("Left", "Right", "Both") else 0
+    lick = (0, .45, .95, 1, .9, 1, .8, .32)[i] if name == "Lick" else 0
+    if reach:
+        y -= 5*reach
+        tilt = {"Left": -6, "Right": 6, "Both": 0}[name] * reach
+        mood = "wide" if reach > .5 else "open"
+    elif name == "Listen":
+        tilt = 14*sin(t)
+        ears, mood = -4*cos(t), "wide"
+    elif lick:
+        tilt, y, mood = -10*lick, y+6*lick, "smile"
+        mouth = "lick" if i in (3, 5) else 0
+    elif name == "Meow":
+        mouth = (0, 1, 3, 4, 4, 2, 1, 0)[i]
+        y -= mouth*2
+        mood = "smile" if mouth > 2 else "open"
+        if mouth:
+            heart(p, 89, 44-i*2, .75+mouth*.1)
+    elif name == "Loading":
+        tilt, y, mood = 5*sin(t), y+8, "squint"
+        for j in range(8):
+            a = tau*j/8
+            k = (i-j) % 8
+            p.oval(49+10*cos(a), 17+9*sin(a), 3.5-k*.3, 3.5-k*.3,
+                   HONEY if k < 2 else JADE, 1)
+    elif i in (7, 8):
+        mood = "squint" if i == 7 else "sleep"
+    tip = wag(p, (79, 94), t, up=reach*5)
+    body(p.local(63, 85+breath*.4, -20), 28, 29)
+    p.oval(82, 97, 14, 14, GOLD, LINE)
+    paw(p, 81, 108)
+    bell(p, 51, y+28)
+    head(p.local(x, y, tilt), -1/6, mood, mouth, ears)
+    for j in (-1, 1):
+        up = reach if name == "Both" or name == ("Left" if j < 0 else "Right") else 0
+        root = (51+j*10, 89+breath)
+        foot = (51+j*10 + j*26*up, 110 - (46+3*cos(t))*up)
+        if lick and j == -1:
+            foot = (41-4*lick, 110-32*lick)
+        leg(p, root, foot, pad=up > .5 or (lick > .7 and j == -1))
+        if up == 1:
+            star(p, foot[0]+j*5, foot[1]-16, 4+cos(t))
+    return tip
 
 
-def build_body(ellipses, legs, tails):
-    global _TAIL_TIP
-    m = blank()
-    for e in ellipses:
-        ell(m, *e)
-    # 胸口毛簇：贴着第一块（胸/肩）椭圆的左缘，随姿势一起动
-    if ellipses:
-        cx, cy, rx, ry = ellipses[0]
-        round_poly(m, [(cx - rx + 3.0, cy - 12.0), (cx - rx - 4.5, cy - 8.0), (cx - rx + 3.0, cy - 2.0)], 0.9)
-        round_poly(m, [(cx - rx + 2.5, cy + 1.5), (cx - rx - 5.0, cy + 7.5), (cx - rx + 4.0, cy + 11.5)], 0.9)
-    for lg in legs:
-        pts, rs = lg['pts'], lg['rs']
-        for i in range(len(pts) - 1):
-            capsule(m, pts[i], pts[i + 1], rs[i], rs[i + 1])
-        if lg.get('paw'):
-            ell(m, *lg['paw'])
-    norm = []
-    for t in tails:
-        if len(t) == 8 and isinstance(t[0], (int, float)):
-            t = ((t[0], t[1]), (t[2], t[3]), (t[4], t[5]), (t[6], t[7]))
-        add_tail(m, *t)
-        norm.append(t)
-    if norm:
-        _TAIL_TIP = (norm[0][-1][0], norm[0][-1][1])
-    return m
-
-
-def compose(M, feat, details=()):
-    out = Image.new('RGBA', (N, N), (0, 0, 0, 0))
-    dil = M.filter(ImageFilter.GaussianBlur(1.9 * SS)).point(lambda v: 255 if v > 26 else 0)
-    shadow = Image.new('RGBA', (N, N), SHADOW)
-    sa = dil.filter(ImageFilter.GaussianBlur(1.6 * SS))
-    shadow.putalpha(sa.point(lambda v: int(v * 0.18)))
-    out.alpha_composite(shadow, (round(1.0 * SS), round(1.8 * SS)))
-    out.paste(OUTLINE, (0, 0), dil)
-    # 毛色：深灰黑，上浅下深
-    yy = np.linspace(0, 1, N, dtype=np.float32)
-    top = np.array(FUR_TOP, dtype=np.float32)
-    mid = np.array(FUR_MID, dtype=np.float32)
-    bot = np.array(FUR_BOT, dtype=np.float32)
-    t = yy ** 0.85
-    g = np.where((t < 0.55)[:, None], top + (mid - top) * (t / 0.55)[:, None],
-                 mid + (bot - mid) * ((t - 0.55) / 0.45)[:, None])
-    grad = Image.fromarray(np.repeat(g[:, None, :], N, axis=1).astype(np.uint8)[..., :3], 'RGB').convert('RGBA')
-    cat_rgba = Image.new('RGBA', (N, N), (0, 0, 0, 0))
-    cat_rgba.paste(grad, (0, 0), M)
-
-    def shade(mk, color, alpha, blur=0.0):
-        if blur:
-            mk = mk.filter(ImageFilter.GaussianBlur(blur * SS))
-        mk = ImageChops.multiply(mk, M)
-        layer = Image.new('RGBA', (N, N), tuple(color[:3]) + (0,))
-        layer.putalpha(mk.point(lambda v: int(v * alpha)))
-        cat_rgba.alpha_composite(layer)
-
-    hl = blank()
-    ell(hl, 44.0, 33.0, 17.0, 8.0)
-    shade(hl, HILITE, 0.22, 2.6)
-    hl = blank()
-    ell(hl, 82.0, 78.0, 22.0, 9.0)
-    shade(hl, HILITE, 0.18, 3.0)
-    bl = blank()
-    ell(bl, 61.0, 84.0, 12.0, 15.0)
-    shade(bl, (104, 104, 112), 0.25, 3.2)
-    cat_rgba.alpha_composite(feat)
-    if details:
-        layer = Image.new('RGBA', (N, N), (0, 0, 0, 0))
-        dd = ImageDraw.Draw(layer)
-        for det in details:
-            kind = det[0]
-            if kind == 'line':
-                _, pts, col, w = det
-                dd.line(P(pts), fill=col, width=max(1, round(sc(w))), joint='curve')
-            elif kind == 'ell':
-                _, bb, col = det
-                dd.ellipse((round(sc(bb[0])), round(sc(bb[1])), round(sc(bb[2])), round(sc(bb[3]))), fill=col)
-            elif kind == 'cap':
-                _, a, b, col, r = det
-                steps = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) * SS / 1.5))
-                for i in range(steps + 1):
-                    t = i / steps
-                    x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-                    dd.ellipse((round(sc(x - r)), round(sc(y - r)), round(sc(x + r)), round(sc(y + r))), fill=col)
-        cat_rgba.alpha_composite(layer)
-    out.alpha_composite(cat_rgba)
-    arr = np.array(out)
-    arr[arr[..., 3] == 0, :3] = OUTLINE[:3]
-    return Image.fromarray(arr, 'RGBA')
-
-
-def render(body_m, mode='open', ears=0.0, hup=0.0, mouth='closed', details=()):
-    hm, feat = head(mode=mode, ears=ears, hup=hup, mouth=mouth)
-    M = ImageChops.lighter(body_m, hm)
-    out = compose(M, feat, details).resize((S, S), Image.LANCZOS)
-    tx, ty = _TAIL_TIP
-    out.info['tail_tip'] = (max(0, min(S - 1, int(round(tx)))), max(0, min(S - 1, int(round(ty)))))
-    return out
-
-
-def icon_source():
-    """托盘图标备用：只有猫头，线稿完整，透明底。"""
-    hm, feat = head(mode='open', ears=0.0, hup=0.0)
-    full = compose(hm, feat)
-    dil = hm.filter(ImageFilter.GaussianBlur(1.9 * SS)).point(lambda v: 255 if v > 26 else 0)
-    x0, y0, x1, y1 = dil.getbbox()
-    cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
-    half = max(x1 - x0, y1 - y0) / 2.0 + 1.9 * SS
-    box = (int(cx - half), int(cy - half), int(cx + half), int(cy + half))
-    return full.crop(box).resize((S, S), Image.LANCZOS)
-
-
-# ————————————————————————————————————————————————
-# 姿态：每个状态一组参数
-# ————————————————————————————————————————————————
-def sit_parts(b=0.0, sway=0.0, tail_phase=0.0, raised=0.0, tail_tip=(109.0, 28.0)):
-    """坐姿（也用于待机/竖耳听/舔爪）。raised: 左前爪抬起 0..1。"""
-    ellipses = [
-        (62.0, 83.0 + b, 19.5, 22.5),
-        (84.0, 87.0 + b, 29.5, 20.5),
-        (95.5, 91.0 + b, 18.5, 18.0),
-        (97.8, 112.0 + b, 10.4, 5.2),
-    ]
-    # 左前腿：放下 <-> 抬到嘴边
-    rest = {
-        'pts': [(55.4, 93.0), (54.0, 100.6), (52.4, 108.2)],
-        'rs': [6.3, 6.2, 6.0],
-        'paw': (51.4 + 0.0 * b, 112.6 + b, 7.0, 5.0),
-    }
-    up = {
-        'pts': [(57.0, 90.0), (44.0, 82.0), (35.0, 68.5)],
-        'rs': [6.0, 5.8, 5.2],
-        'paw': (35.0, 68.0, 5.6, 5.3),
-    }
-    pts = [(a[0] + (c[0] - a[0]) * raised, a[1] + (c[1] - a[1]) * raised) for a, c in zip(rest['pts'], up['pts'])]
-    rs = [a + (c - a) * raised for a, c in zip(rest['rs'], up['rs'])]
-    paw = tuple(a + (c - a) * raised for a, c in zip(rest['paw'], up['paw']))
-    legs = [
-        {'pts': pts, 'rs': rs, 'paw': paw},
-        leg((67.5, 94.0 + b), (66.0, 109.4 + b), 6.0, 5.8, (65.7, 113.6 + b, 6.6, 4.9)),
-    ]
-    tail = ((100.5, 93.0 + b * 0.4), (118.0 + sway, 83.0), (97.0 + sway * 1.3, 56.0),
-            (tail_tip[0] + sway * 1.8, tail_tip[1] + 1.2 * math.cos(tail_phase)))
-    return ellipses, legs, [tail]
-
-
-def stand_parts(b=0.0, sway=0.0, tail_phase=0.0):
-    ellipses = [
-        (59.0, 82.0 + b, 18.5, 21.0),
-        (82.0, 85.0 + b, 29.0, 18.0),
-        (96.0, 86.0 + b, 17.5, 18.0),
-    ]
-    legs = [
-        leg((54.0, 96.0 + b), (51.5, 110.5 + b), 5.7, 5.2, (51.0, 113.0 + b, 5.8, 4.3)),
-        leg((64.0, 97.0 + b), (64.0, 111.5 + b), 5.6, 5.1, (63.6, 114.0 + b, 5.6, 4.2)),
-        leg((91.0, 96.0 + b), (91.5, 111.5 + b), 5.7, 5.2, (91.0, 114.0 + b, 5.8, 4.3)),
-        leg((100.0, 95.0 + b), (103.0, 110.5 + b), 5.6, 5.1, (103.0, 113.0 + b, 5.6, 4.2)),
-    ]
-    tail = ((99.0, 88.0 + b * 0.3), (116.0 + sway, 80.0), (97.0 + sway, 54.0),
-            (106.0 + sway, 26.0 + 1.0 * math.cos(tail_phase)))
-    return ellipses, legs, [tail]
-
-
-def crouch_parts(b=0.0, sway=0.0, tip=(114.0, 66.0)):
-    ellipses = [
-        (60.0, 85.0 + b, 18.5, 20.0),
-        (82.0, 90.0 + b, 28.5, 14.5),
-        (95.0, 91.0 + b, 19.5, 16.5),
-        (99.0, 111.0 + b, 10.0, 4.6),
-    ]
-    legs = [
-        leg((55.0, 95.0 + b), (51.5, 110.0 + b), 5.8, 5.2, (51.0, 112.4 + b, 6.4, 4.3)),
-        leg((65.0, 96.0 + b), (62.5, 110.5 + b), 5.7, 5.1, (62.0, 112.9 + b, 6.2, 4.2)),
-    ]
-    tail = ((100.0, 93.0), (114.0 + sway, 88.0), (108.0 + sway, 77.0), (tip[0] + sway, tip[1]))
-    return ellipses, legs, [tail]
-
-
-def toes(x, y):
-    return [
-        ('line', [(x - 0.5, y - 2.4), (x - 0.9, y + 2.0)], TOE, 0.9),
-        ('line', [(x + 2.8, y - 1.8), (x + 2.6, y + 2.2)], TOE, 0.9),
-    ]
-
-
-def tail_stand(sway, phase, tip=(108.0, 28.0), root=(100.5, 93.0)):
-    return (root[0], root[1], root[0] + 12.0 + sway, 82.0, root[0] + 3.5 + sway * 1.3, 57.0,
-            tip[0] + sway * 1.8, tip[1] + 1.2 * math.cos(phase))
-
-
-FR = []
-# 0 待机（16 帧）：呼吸、尾巴、眨眼、耳朵动一下
-for k in range(16):
-    t = 2 * math.pi * k / 16
-    el, lg, tl = sit_parts(b=0.9 * math.sin(t), sway=2.6 * math.sin(t), tail_phase=t)
-    det = toes(50.4, 112.6 + 0.9 * math.sin(t)) + toes(64.2, 113.6 + 0.9 * math.sin(t))
-    FR.append((0, render(build_body(el, lg, tl), 'closed' if k in (7, 8) else 'open',
-                        ears=0.35 if k == 11 else 0.0, details=det)))
-# 1 奔跑（12 帧）：四爪交替，尾巴后扬
-for k in range(12):
-    t = 2 * math.pi * k / 12
-    b = 1.8 * math.sin(2 * t + 0.4)
-    f1, f2, f3, f4 = 9.0 * math.sin(t), -9.0 * math.sin(t), -9.0 * math.sin(t), 9.0 * math.sin(t)
-    legs = [
-        leg((52.0, 86.0 + b), (52.0 + f1, 111.0 + b), 5.8, 5.2, (52.0 + f1, 113.2 + b, 6.4, 4.2)),
-        leg((63.0, 87.0 + b), (63.0 + f2, 111.5 + b), 5.7, 5.1, (63.0 + f2, 113.7 + b, 6.2, 4.2)),
-        leg((89.0, 87.0 + b), (89.0 + f3, 111.0 + b), 5.8, 5.2, (89.0 + f3, 113.2 + b, 6.4, 4.2)),
-        leg((98.0, 86.0 + b), (98.0 + f4, 111.0 + b), 5.7, 5.1, (98.0 + f4, 113.2 + b, 6.2, 4.2)),
-    ]
-    el = [(56.0, 76.0 + b, 17.0, 18.0), (80.0, 79.5 + b, 27.0, 13.5), (94.0, 81.0 + b, 16.0, 14.5)]
-    tl = [(96.0, 77.0 + b, 115.0, 74.0 + 4.0 * math.sin(t + 2.4), 113.0, 55.0 + 4.0 * math.cos(t + 2.4),
-           103.0, 46.0 + 4.0 * math.sin(t + 2.4))]
-    FR.append((1, render(build_body(el, legs, tl), 'open', ears=-0.15, hup=1.0)))
-# 2 扑抓（8 帧）：蹲伏 -> 起跳 -> 伸爪 -> 落地
-pounce = []
-el, lg, tl = crouch_parts(b=0.0, sway=0.0, tip=(114.0, 66.0))
-pounce.append(render(build_body(el, lg, tl), 'focus', ears=0.0, hup=-1.0))
-el, lg, tl = crouch_parts(b=1.2, sway=2.0, tip=(115.0, 63.0))
-pounce.append(render(build_body(el, lg, tl), 'focus', ears=0.1, hup=-2.0))
-el = [(58.0, 78.0, 17.0, 19.0), (79.0, 83.0, 28.0, 15.0), (93.0, 87.0, 17.5, 16.5)]
-lg = [
-    leg((51.0, 85.0), (34.0, 80.0), 5.5, 4.9, (31.8, 80.8, 6.0, 4.6)),
-    leg((61.0, 87.0), (41.0, 85.0), 5.4, 4.8, (38.8, 86.0, 5.8, 4.4)),
-    leg((90.0, 89.0), (103.0, 99.0), 5.5, 4.9, (105.0, 100.2, 6.2, 4.4)),
-    leg((97.0, 88.0), (108.0, 97.0), 5.4, 4.8, (110.0, 98.2, 6.0, 4.4)),
-]
-tl = [(97.0, 82.0, 113.0, 68.0, 102.0, 51.0, 108.0, 32.0)]
-pounce.append(render(build_body(el, lg, tl), 'wide', ears=0.35, hup=6.0, mouth='open'))
-el = [(57.0, 75.0, 17.0, 18.5), (78.0, 81.0, 28.0, 15.0), (93.0, 87.0, 17.5, 16.5)]
-lg = [
-    leg((50.0, 82.0), (25.0, 75.0), 5.4, 4.8, (22.8, 75.5, 6.2, 4.8)),
-    leg((60.0, 85.0), (35.0, 82.0), 5.3, 4.7, (32.8, 83.0, 6.0, 4.6)),
-    leg((90.0, 89.0), (105.0, 99.0), 5.5, 4.9, (107.0, 100.2, 6.3, 4.4)),
-    leg((97.0, 88.0), (110.0, 96.0), 5.4, 4.8, (112.0, 97.3, 6.2, 4.4)),
-]
-tl = [(96.0, 82.0, 112.0, 66.0, 101.0, 48.0, 107.0, 29.0)]
-pounce.append(render(build_body(el, lg, tl), 'wide', ears=0.4, hup=9.0, mouth='open'))
-el = [(58.0, 80.0, 17.0, 19.0), (79.0, 85.0, 28.0, 15.0), (93.0, 89.0, 17.5, 16.5)]
-lg = [
-    leg((51.0, 86.0), (32.0, 90.0), 5.5, 4.9, (30.0, 91.0, 6.0, 4.5)),
-    leg((61.0, 88.0), (42.0, 92.0), 5.4, 4.8, (40.0, 93.0, 5.8, 4.4)),
-    leg((90.0, 91.0), (102.0, 101.0), 5.5, 4.9, (104.0, 102.2, 6.2, 4.4)),
-    leg((97.0, 90.0), (107.0, 99.0), 5.4, 4.8, (109.0, 100.2, 6.0, 4.4)),
-]
-tl = [(97.0, 85.0, 112.0, 75.0, 102.0, 56.0, 108.0, 36.0)]
-pounce.append(render(build_body(el, lg, tl), 'wide', ears=0.3, hup=4.0, mouth='open'))
-# 落地
-el, lg, tl = crouch_parts(b=1.0, sway=0.0, tip=(113.0, 60.0))
-pounce.append(render(build_body(el, lg, tl), 'open', ears=0.15, hup=0.0))
-el, lg, tl = crouch_parts(b=0.4, sway=2.0, tip=(114.0, 56.0))
-pounce.append(render(build_body(el, lg, tl), 'open', ears=0.1, hup=0.0))
-el, lg, tl = crouch_parts(b=0.6, sway=-1.5, tip=(113.0, 57.0))
-pounce.append(render(build_body(el, lg, tl), 'open', ears=0.2, hup=0.0))
-for f in pounce:
-    FR.append((2, f))
-# 3 警觉（8 帧）：站起来，瞪眼竖耳，尾巴竖直
-for k in range(8):
-    t = k / 7
-    s = min(1.0, t * 3.0)
-    b = -0.8 * s
-    el, lg, tl = stand_parts(b=b, sway=1.0 * s * math.sin(2 * math.pi * t), tail_phase=t * 3.0)
-    FR.append((3, render(build_body(el, lg, tl), 'wide', ears=0.25 + 0.45 * s, hup=2.0 + 4.0 * s)))
-# 4 跳跃（8 帧）：蹲 -> 蹬地 -> 悬空 -> 落地
-jump = []
-el, lg, tl = crouch_parts(b=0.0, sway=0.0, tip=(114.0, 66.0))
-jump.append(render(build_body(el, lg, tl), 'focus', ears=0.0, hup=0.0))
-el = [(59.0, 81.0, 18.0, 20.0), (81.0, 85.0, 29.0, 16.5), (95.0, 86.0, 18.5, 17.0)]
-lg = [
-    leg((52.0, 88.0), (38.0, 94.0), 5.5, 5.0, (35.5, 95.0, 6.2, 4.6)),
-    leg((62.0, 90.0), (48.0, 96.0), 5.4, 4.9, (45.5, 97.0, 6.0, 4.5)),
-    leg((91.0, 88.0), (104.0, 98.0), 5.5, 4.9, (106.0, 99.2, 6.2, 4.4)),
-    leg((99.0, 87.0), (109.0, 96.0), 5.4, 4.8, (111.0, 97.2, 6.0, 4.4)),
-]
-tl = [(98.0, 82.0, 114.0, 69.0, 103.0, 52.0, 109.0, 33.0)]
-jump.append(render(build_body(el, lg, tl), 'wide', ears=0.3, hup=5.0))
-for b, tip, ear, hup in [(0.0, (107.0, 28.0), 0.4, 7.0), (-2.0, (106.0, 29.0), 0.45, 8.0)]:
-    el = [(58.0, 72.0 + b, 17.0, 18.0), (79.0, 75.5 + b, 27.0, 14.5), (93.0, 77.5 + b, 17.0, 15.0)]
-    lg = [
-        leg((52.0, 81.0 + b), (47.0, 93.0 + b), 5.4, 4.8, (45.5, 94.5 + b, 5.8, 4.3)),
-        leg((63.0, 82.0 + b), (58.0, 94.0 + b), 5.3, 4.7, (56.5, 95.5 + b, 5.6, 4.2)),
-        leg((89.0, 83.0 + b), (92.0, 95.0 + b), 5.4, 4.8, (94.0, 96.5 + b, 5.8, 4.3)),
-        leg((98.0, 82.0 + b), (101.0, 94.0 + b), 5.3, 4.7, (103.0, 95.5 + b, 5.6, 4.2)),
-    ]
-    tl = [(96.0, 77.0 + b, 110.0, 62.0 + b, 96.0, 45.0 + b, 104.0, 27.0)]
-    jump.append(render(build_body(el, lg, tl), 'wide', ears=ear, hup=hup))
-el = [(59.0, 77.0, 18.0, 19.5), (82.0, 81.0, 29.0, 16.5), (95.0, 82.0, 18.5, 17.0)]
-lg = [
-    leg((54.0, 87.0), (51.0, 102.0), 5.5, 4.9, (50.0, 104.0, 6.2, 4.4)),
-    leg((64.0, 88.0), (61.0, 103.0), 5.4, 4.8, (60.0, 105.0, 6.0, 4.3)),
-    leg((91.0, 88.0), (94.0, 104.0), 5.5, 4.9, (95.0, 106.0, 6.2, 4.4)),
-    leg((100.0, 87.0), (102.0, 103.0), 5.4, 4.8, (103.0, 105.0, 6.0, 4.3)),
-]
-tl = [(98.0, 82.0, 113.0, 76.0, 103.0, 58.0, 109.0, 38.0)]
-jump.append(render(build_body(el, lg, tl), 'wide', ears=0.3, hup=3.0))
-el = [(59.0, 83.0, 18.0, 19.5), (82.0, 87.0, 29.0, 16.5), (95.0, 88.0, 18.5, 17.0)]
-lg = [
-    leg((54.0, 91.0), (51.0, 108.0), 5.6, 5.0, (50.5, 110.2, 6.2, 4.4)),
-    leg((64.0, 92.0), (61.5, 109.0), 5.5, 4.9, (61.0, 111.2, 6.0, 4.3)),
-    leg((91.0, 92.0), (93.0, 109.0), 5.6, 5.0, (94.0, 111.2, 6.2, 4.4)),
-    leg((100.0, 91.0), (101.0, 108.0), 5.5, 4.9, (102.0, 110.2, 6.0, 4.3)),
-]
-tl = [(98.0, 86.0, 113.0, 78.0, 103.0, 60.0, 109.0, 40.0)]
-jump.append(render(build_body(el, lg, tl), 'open', ears=0.2, hup=1.0))
-el, lg, tl = crouch_parts(b=1.0, sway=0.0, tip=(113.0, 60.0))
-jump.append(render(build_body(el, lg, tl), 'open', ears=0.15, hup=0.0))
-el, lg, tl = crouch_parts(b=0.4, sway=2.0, tip=(114.0, 56.0))
-jump.append(render(build_body(el, lg, tl), 'open', ears=0.1, hup=0.0))
-for f in jump:
-    FR.append((4, f))
-# 5 竖耳听（8 帧）：坐姿，耳朵竖起，歪头瞪眼
-for k in range(8):
-    t = k / 7
-    s = min(1.0, t * 4.0)
-    hup = [2.0, 8.0, 13.0, 10.0, 11.0, 13.0, 12.0, 10.0][k]
-    ears = [0.3, 0.8, 1.1, 1.1, 0.95, 1.1, 1.05, 1.1][k]
-    el, lg, tl = sit_parts(b=0.0, sway=1.2 * math.sin(2 * math.pi * t), tail_phase=t * 3.0)
-    FR.append((5, render(build_body(el, lg, tl), 'wide', ears=ears, hup=hup)))
-# 6 舔爪（8 帧）：左前爪抬到嘴边，闭眼，吐舌
-lick = []
-for k, (raised, mode, hup, tongue) in enumerate([
-    (0.35, 'open', 1.0, False), (0.85, 'open', -2.0, False), (1.0, 'closed', -4.0, False),
-    (1.0, 'closed', -5.0, True), (1.0, 'closed', -4.0, False), (1.0, 'closed', -5.0, True),
-    (0.7, 'open', -2.0, False), (0.2, 'open', 0.0, False)]):
-    el, lg, tl = sit_parts(b=0.0, sway=0.9 * math.sin(2 * math.pi * k / 8), tail_phase=k / 8 * 6.28, raised=raised)
-    det = []
-    if raised > 0.7:
-        # 肉垫
-        det += [
-            ('ell', (35.2, 69.3, 37.6, 72.1), NOSE),
-            ('ell', (31.6, 65.8, 33.0, 67.2), NOSE),
-            ('ell', (34.3, 64.9, 35.7, 66.4), NOSE),
-            ('ell', (37.0, 65.8, 38.4, 67.2), NOSE),
-        ]
-    if tongue:
-        det += [('cap', (24.3, 57.4), (30.0, 62.4), (240, 140, 154, 255), 2.0)]
-    FR.append((6, render(build_body(el, lg, tl), mode, ears=0.0, hup=hup, details=det)))
-# 7 伸懒腰（8 帧）：前爪前伸、胸压低、后臀抬起、闭眼
-stretch_hold = {
-    'el': [(55.0, 92.0, 18.0, 16.0), (76.0, 88.0, 27.0, 17.0), (94.0, 82.0, 18.0, 20.0)],
-    'lg': [
-        leg((52.0, 96.0), (31.0, 111.0), 5.6, 5.0, (28.5, 112.5, 6.4, 4.6)),
-        leg((61.0, 98.0), (41.0, 112.0), 5.4, 5.0, (38.5, 113.5, 6.2, 4.5)),
-        leg((91.0, 92.0), (92.0, 111.5), 5.8, 5.2, (92.5, 114.0, 6.4, 4.6)),
-        leg((101.0, 91.0), (102.0, 111.0), 5.7, 5.1, (102.5, 113.5, 6.2, 4.5)),
-    ],
-}
-stretch_half = {
-    'el': [(59.0, 88.0, 19.0, 19.0), (82.0, 88.0, 28.0, 18.0), (95.0, 86.0, 18.0, 19.0)],
-    'lg': [
-        leg((55.0, 96.0), (38.0, 109.0), 5.8, 5.2, (36.0, 110.8, 6.4, 4.5)),
-        leg((65.0, 97.0), (48.0, 110.0), 5.7, 5.1, (46.0, 111.8, 6.2, 4.4)),
-        leg((92.0, 94.0), (93.0, 112.5), 5.8, 5.2, (93.5, 115.0, 6.4, 4.6)),
-        leg((101.0, 93.0), (102.0, 112.0), 5.7, 5.1, (102.5, 114.5, 6.2, 4.5)),
-    ],
-}
-for k in range(8):
-    if k in (0, 7):
-        s = stretch_half
-        mode, hup, mouth = 'open', -3.0, 'closed'
-    elif k == 1:
-        s = stretch_hold
-        mode, hup, mouth = 'closed', -7.0, 'closed'
-    elif k == 6:
-        s = stretch_half
-        mode, hup, mouth = 'open', -3.0, 'closed'
+def side(p, name, i, t, mood="open"):
+    """侧面：慢走的对角踏步、奔跑的收放、两种起跳共用肩胯骨架。"""
+    stride = lift = crouch = stretch = leap = reach = 0
+    running = name == "Run"
+    if name in ("Walk", "Run"):
+        stride = cos(t)
+        lift = 6*(1+stride) if running else 2*(1-cos(2*t))
+    elif name == "Stretch":
+        stretch = (1-cos(t))*.5
+        mood = "sleep" if stretch > .4 else "open"
+    elif name in ("Jump", "Pounce"):
+        crouch = (0, 1, .2, 0, 0, 0, .9, .1)[i]
+        leap = (0, 0, .48, 1, .95, .52, 0, 0)[i]
+        reach = leap if name == "Pounce" else 0
+        lift = (19*leap - 8*reach) - 12*crouch
+        mood = "wide" if leap else "squint" if crouch > .8 else "open"
     else:
-        s = stretch_hold
-        mode, hup = 'closed', -7.0
-        mouth = 'open' if k in (3, 4, 5) else 'closed'
-    sway = 1.5 * math.sin(2 * math.pi * k / 8)
-    tl = [(99.0, 84.0, 112.0 + sway, 72.0, 102.0 + sway, 50.0, 107.0 + sway, 26.0)]
-    FR.append((7, render(build_body(s['el'], s['lg'], tl), mode, ears=0.0, hup=hup, mouth=mouth)))
+        lift = 1.7*sin(t)
+    # 落地时压短身体，腾空时头、肩胯和四脚依次拉开。
+    bx = 69 + 5*stretch
+    by = 80 - lift + 3*stretch
+    spread = stride*4 if running else 0
+    width = 32 + spread + reach*5 - 4*crouch
+    hx = 40 - spread*.45 + 2*crouch
+    hy = 57 - lift + 23*stretch + reach*13
+    tip = wag(p, (90, by-10*stretch), t, 7*stretch,
+              14 + 6*stride if running else 22*reach + 10*crouch)
+    for far in (True, False):
+        z = -1 if far else 1
+        if not far:
+            body(p.local(bx, by, -22*stretch-10*reach), width, 20 - 3*crouch - 3*stretch)
+        for front in (False, True):
+            s = -1 if front else 1
+            if running:
+                dx = s*(15*stride + 6*z)
+                dy = lift + 7*abs(stride) + 4*sin(t)*s*z
+            else:
+                dx = z*(6 + s*9*stride)
+                dy = 8*max(0, sin(t)*z*s) if name == "Walk" else 0
+            root = (bx+s*(width-12)+4*z, by+4 - s*7*stretch)
+            x = bx+s*20 + dx + s*(15*reach + 5*leap)
+            y = 109 + z*2 - dy - 30*leap
+            if front:
+                x -= 28*stretch + 7*reach
+                y += 7*reach - 4*z*leap
+            if not (front and not far and reach > .4):
+                leg(p, root, (x, y), far)
+    bell(p, hx+9, hy+26)
+    head(p.local(hx, hy, 8*stretch - 9*reach, .91+.06*crouch, 1-.12*crouch),
+         -1, mood, ears=3*leap)
+    if reach > .4:
+        leg(p, (55, by+14), (42-27*reach, 108-19*reach))
+    return tip
 
-# —— 写出（SWA2：每帧多带尾尖 ax/ay）——
-out = bytearray(b'SWA2' + struct.pack('<I', len(FR)))
-for st, im in FR:
-    ax, ay = im.info.get('tail_tip', (0, 0))
-    out += struct.pack('<BHHHH', st, S, S, ax, ay) + im.tobytes()
-open(os.path.join(HERE, 'sprites.bin'), 'wb').write(out)
-# 托盘图标备用：独立猫头（深色线稿完整、透明底）
-head_im = icon_source()
-ico = bytearray(struct.pack('<HHH', 0, 1, 4))
-entries = b''
-data = b''
-off = 6 + 16 * 4
-for z in (16, 24, 32, 48):
-    b = io.BytesIO()
-    head_im.resize((z, z), Image.LANCZOS).save(b, 'PNG')
-    png = b.getvalue()
-    entries += struct.pack('<BBBBHHII', z, z, 0, 0, 0, 0, len(png), off)
-    data += png
-    off += len(png)
-open(os.path.join(HERE, 'icon.ico'), 'wb').write(bytes(ico) + entries + data)
-# 预览：一个状态一行
-COLS = 16
-CELL = 136
-LEFT = 118
-TOP = 42
-sheet = Image.new('RGBA', (LEFT + COLS * CELL, TOP + 8 * CELL), (241, 243, 239, 255))
-sd = ImageDraw.Draw(sheet)
-try:
-    fnt = ImageFont.truetype('C:/Windows/Fonts/segoeui.ttf', 17)
-except OSError:
-    try:
-        fnt = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 17)
-    except OSError:
-        fnt = ImageFont.load_default()
-names = ['0  SIT', '1  RUN', '2  POUNCE', '3  ALERT', '4  JUMP', '5  LISTEN', '6  LICK', '7  STRETCH']
-sd.text((16, 12), 'MEOW FOLLOW', fill=(36, 48, 54, 255), font=fnt)
-counts = {i: sum(1 for st, _ in FR if st == i) for i in range(8)}
-for r in range(8):
-    sd.text((16, TOP + r * CELL + 60), names[r], fill=(44, 62, 70, 255), font=fnt)
-    for c in range(COLS):
-        if c >= counts[r]:
-            break
-        idx = sum(counts[x] for x in range(r)) + c
-        st, im = FR[idx]
-        sheet.paste(im, (LEFT + c * CELL + 4, TOP + r * CELL + 4), im)
-sheet.convert('RGB').save(os.path.join(HERE, 'preview.png'))
-print('frames', len(FR), '| sprites.bin', len(out), '| icon', os.path.getsize(os.path.join(HERE, 'icon.ico')))
-print('states', ' '.join(f'{i}:{counts[i]}' for i in range(8)), '| FACE', FACE)
+
+def travel(p, up, diagonal, running, t, mood="open"):
+    """正、背、斜前、斜后。近侧爪后画，向上时尾巴压在背上。"""
+    spread = 1 if diagonal else 0
+    step = sin(t)
+    bounce = (5 if running else 2)*(1-cos(2*t))
+    sway = (3 if running else 1.8)*step
+    hx = 64 - 18*spread + sway
+    hy = (49 if up else 57+6*spread) - bounce
+    bx = 64+5*spread-sway
+    by = (80 if up else 76) - bounce
+    angle = (-28 if diagonal else 0) * (1 if up else -1)
+    if not up:
+        tip = tail(p, (bx+10, by), (126, by+2), (80, 13+5*step),
+                   (108+4*step, 36+4*cos(t)))
+    else:
+        head(p.local(hx, hy, sway, .94, 1), -.65*spread, back=True)
+    for near in (False, True):
+        if near:
+            body(p.local(bx, by, angle), 24, 30 if diagonal else 27, None if up else 0)
+        for j in (-1, 1):
+            # 走路交替踏步；跑步有双脚离地期，前探的脚掌露出肉垫。
+            phase = step*j if near else -step*j
+            lift = max(0, phase)*(11 if running else 8)
+            lateral = (13 if near else 19) * j
+            along = (11 if near else -11) * (1 if up else -1) * spread
+            x = bx + lateral + along
+            y = by + (10 if near else 2)
+            x2 = x + (phase*(10 if running else 6)*spread) + j*3
+            y2 = (110 if near else 99) - lift - (bounce if running else 0)
+            leg(p, (x, y), (x2, y2), not near, near and lift > 9)
+    if up:
+        tip = tail(p, (bx+4, by+5), (104, by+18), (119, 57+sway),
+                   (106+4*step, 53+9*cos(t)))
+    else:
+        bell(p, hx+5*spread, hy+27)
+        head(p.local(hx, hy, -sway, 1, 1-.05*abs(step)), -.56*spread, mood)
+    return tip
+
+
+def nest(p, name, i, t):
+    # 腰、腿先折，再把头搁上前爪。睡醒时反向站起，途中打呵欠。
+    f = (0, .1, .28, .5, .74, .92, 1, 1)
+    down = 1 if name in ("Sleep", "SpinFall") else f[i if name == "Lie" else 7-i]
+    breath = (1-cos(t)) if name == "Sleep" else 0
+    y = 80+15*down-breath
+    x = 40+3*down
+    hy = 57 + 29*down - breath*.55
+    tip = wag(p, (89, y), t, drop=42*down)
+    leg(p, (82, y+2), (83, 108), True)
+    body(p.local(69, y), 32+3*down, 20-down)
+    leg(p, (93, y+4), (95-10*down, 111))
+    for j in (-1, 1):
+        leg(p, (51+j*5, y+4), (49+j*7 - 16*down, 110+j), j < 0)
+    mouth = (0, 1, 3, 4, 2, 0, 0, 0)[i] if name == "Wake" else 0
+    mood = "sleep" if down > .7 else "squint" if down > .2 else "open"
+    if name == "SpinFall":
+        mood = "dizzy"
+        hy += 4*cos(3*t)
+    if down < .65:
+        bell(p, x+8, hy+25)
+    head(p.local(x, hy, -7*down, .91+.09*down, 1-.15*down),
+         -.99+.65*down, mood, mouth, 5*down)
+    if name == "Sleep":
+        for j in range(2):
+            k = .8 + j*.3 + .07*cos(t)
+            z = p.local(62+15*j+3*sin(t), 43-16*j+3*cos(t), -10, k, k)
+            pts = [(-5, -5), (5, -5), (-5, 5), (5, 5)]
+            z.line(pts, 5)
+            z.line(pts, 2.2, LIGHT)
+    return tip
+
+
+def turn(p, name, i, t):
+    # 左、左后、后、右后、右、右前、前、左前。跌倒第 8 帧触地。
+    fall = name == "SpinFall"
+    if i >= 8 and fall:
+        tip = nest(p, "SpinFall", 7, t)
+        for j in range(3):
+            a = t*3 + tau*j/3
+            star(p, 42+29*sin(a), 42+8*cos(a), 6-j*.6)
+        return tip
+    if not fall:
+        heart(p, 64+3*sin(t), 11+1.5*cos(t), .78+.1*sin(t))
+    else:
+        # 转圈的速度线只在头顶出现，避开尾巴与身体。
+        p.line([(38, 17), (51, 10, 79, 10, 90, 18)], 2.4, JADE)
+        p.line([(52, 17), (62, 15, 73, 15, 78, 18)], 1.8, JADE)
+    yaw = range(8) if fall else (0, 1, 2, 3, 4, 5, 6, 6, 7, 0)
+    view = yaw[i]
+    mood = "dizzy" if fall else "smile"
+    if view in (3, 4, 5):
+        p = p.local(128, 0, sx=-1)
+    if view in (0, 4):
+        return side(p, "Walk", i, t, mood)
+    return travel(p, view < 4, view not in (2, 6), False, t, mood)
+
+
+def roll(p, t):
+    # 向肚皮收拢的团子：绕重心旋转，尾尖也经过同一个局部变换。
+    q = p.local(64, 61+6*cos(t), -360*t/tau, .91, .91)
+    tip = tail(q, (22, 15), (48, 30), (61, -4), (36+2*sin(t), -16))
+    body(q.local(5, 13, -28), 32, 34, -.15)
+    head(q.local(-13, -16, -16, .9, .92), -.25, "smile", 1)
+    for j in (-1, 1):
+        paw(q, 3+j*15, 37+2*sin(t)*j, True)
+        leg(q, (2+j*22, 13), (j*13, 14+2*cos(t)), pad=True)
+    return tip
+
+
+def frame(name, i, count):
+    im = Image.new("RGBA", (S*SS, S*SS))
+    p = Pen(im)
+    t = tau*i/count
+    if name in ("Idle", "Walk", "Run", "Jump", "Pounce", "Stretch"):
+        tip = side(p, name, i, t)
+    elif name.startswith(("Walk", "Run")):
+        tip = travel(p, "Up" in name, name.endswith("Left"), name.startswith("Run"), t)
+    elif name in ("Lie", "Sleep", "Wake"):
+        tip = nest(p, name, i, t)
+    elif name in ("PurrTurn", "SpinFall"):
+        tip = turn(p, name, i, t)
+    elif name == "Roll":
+        tip = roll(p, t)
+    else:
+        tip = sit(p, name, i, t)
+    return im.resize((S, S), Image.Resampling.LANCZOS), tip
+
+
+def build():
+    total = sum(count for _, count in STATES)
+    data = bytearray(struct.pack("<4sI", b"SWA2", total))
+    label, top = 164, 52
+    size = (label + S*max(n for _, n in STATES), top + S*len(STATES))
+    sheet = Image.new("RGB", size, "#f0f4f4")
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default(size=17)
+    draw.rectangle((0, 0, size[0], top), INK)
+    draw.text((18, 15), f"MeowFollow     /     {len(STATES)} states     /     {total} frames",
+              font=font, fill=CREAM)
+    for state, (name, count) in enumerate(STATES):
+        y = top+S*state
+        if state % 2 == 0:
+            draw.rectangle((0, y, size[0], y+S-1), "#fff7ea")
+        draw.text((18, y+37), f"{state:02}   {name}", font=font, fill=INK)
+        draw.text((18, y+65), f"{count} frames", font=font, fill=JADE)
+        for i in range(count):
+            im, (x_tip, y_tip) = frame(name, i, count)
+            # 外缘留透明像素；尾尖必须落在白色末节实体上，不能靠坐标钳位掩盖越界。
+            l, t, r, b = im.getbbox()
+            if min(l, t, S-r, S-b) < 1:
+                raise ValueError(f"{name}[{i}] clipped: {im.getbbox()}")
+            if not (16 <= x_tip <= 112 and 0 < y_tip < 94 and
+                    min(im.getpixel((x_tip, y_tip))) >= 220):
+                raise ValueError(f"{name}[{i}] bad tail tip: {x_tip}, {y_tip}")
+            data.extend(struct.pack("<BHHHH", state, S, S, x_tip, y_tip))
+            data.extend(im.tobytes())
+            sheet.paste(im, (label+S*i, y), im)
+    (HERE / "sprites.bin").write_bytes(data)
+    sheet.save(HERE / "preview.png")
+    print("frames", total, "| sprites.bin", len(data))
+    print("states", " ".join(f"{i}:{n}" for i, (_, n) in enumerate(STATES)))
+
+
+def icon():
+    # 独立透明猫头，不含身体或挂件。
+    im = Image.new("RGBA", (S*SS, S*SS))
+    head(Pen(im).local(48, 49), -1/6)
+    face = im.crop(tuple(x*SS for x in AVATAR))
+    face.save(HERE / "icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48)])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="生成喵随 SWA2 精灵与预览")
+    parser.add_argument("--icon", action="store_true", help="同时重新生成 icon.ico")
+    args = parser.parse_args()
+    build()
+    if args.icon:
+        icon()

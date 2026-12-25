@@ -1,15 +1,11 @@
-# 喵随 MeowFollow（cursor-follow）
+# 喵随 MeowFollow
 
-一只跟着鼠标跑的小黑猫，加一个实时点亮的鼠标按键指示器。Rust 写的，只依赖 `windows-sys`，单个 exe，托盘菜单可设置，无服务、无配置目录（设置存在 exe 旁的 `MeowFollow.ini`）。形象由灼晚设计。
+Windows 桌面上的橘白小猫，会八向追跑、左右拍爪、打滚、呼噜和打盹。单文件运行，动画和程序化音效均离线，不用浏览器、联网或安装服务。
 
-| 项 | 值 |
-|---|---|
-| 主力机工程 | `C:\Users\Administrator\Documents\HomeLab\cursor-follow` |
-| 可执行文件 | `bin\MeowFollow.exe`（约 6 MB，猫 76 帧与鼠标本体 46 帧精灵内嵌） |
-| 运行 | 双击 exe；托盘图标右键菜单；`Ctrl+Alt+Shift+S` 显隐，`Ctrl+Alt+Shift+Q` 退出 |
-| 仓库 | GitLab `root/cursor-follow`（main） |
-| 文档 | [docs/README.md](docs/README.md)：仓库、路径、环境、验收命令 |
+双击 `bin\MeowFollow.exe`。普通箭头会变成一个黑白小点，**小点中心才是点击位置**，小猫在旁边追赶。右键托盘猫头可切回系统指针、调大小和音量。
 
-行为：待机（坐着甩尾、眨眼、动耳朵）；移动鼠标就追着跑并随方向转身；左键扑抓、右键坐起警觉、中键跳一下、滚轮抬头竖耳、侧键 X1 舔爪、X2 伸懒腰。鼠标按键指示器：指针旁的小鼠标，左/右/中键与两个侧键按下实时点亮，滚轮滚动有箭头。
+- `Ctrl+Alt+Shift+S`：隐藏或显示小猫，隐藏时恢复原指针、停止音效。
+- `Ctrl+Alt+Shift+Q`：退出。
+- 试试轻轻左右摇鼠标、快速大幅摇动、滚轮、按住左键拖动，或停 16 秒再移动。
 
-构建：`. .\env.ps1; cargo build --release`（Rust 工具链隔离在 `.tools\rust`，不进 PATH）。
+[操作和设置](docs/运行与快捷键.md) · [动作预览](sprites/preview.png) · [开发、构建与验收](docs/README.md)

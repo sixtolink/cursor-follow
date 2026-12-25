@@ -1,28 +1,15 @@
 # cursor-follow 项目文档
 
-主力机工程：`C:\Users\Administrator\Documents\HomeLab\cursor-follow`。本仓库放代码、精灵生成器与文档。产品名「喵随 MeowFollow」。
+- Windows 工作副本：`C:\Users\Administrator\Documents\HomeLab\cursor-follow`
+- 仓库：GitLab `ssh://git@192.168.31.70:2223/root/cursor-follow.git`，默认分支 `main`
+- 运行：[操作、音效和设置](运行与快捷键.md)；开发：[工具链、精灵和模块](开发与构建.md)
 
-| 文档 | 内容 |
-|---|---|
-| [开发与构建](开发与构建.md) | 工具链、env.ps1、编译、精灵生成、结构、卸载 |
-| [运行与快捷键](运行与快捷键.md) | 托盘菜单、行为动画、注意事项 |
-
-## 环境与路径
-
-| 项 | 值 |
-|---|---|
-| 仓库 | GitLab `root/cursor-follow`（`ssh://git@192.168.31.70:2223/root/cursor-follow.git`），默认分支 `main` |
-| 主力机工作副本 | `C:\Users\Administrator\Documents\HomeLab\cursor-follow` |
-| Hub 项目检出 | `/home/agent/workspaces/cursor-follow`（只读代码与文档，不在 Hub 编译） |
-| Rust 工具链 | 隔离在 `.tools\rust`（rustc 1.101 stable-x86_64-pc-windows-gnu，rustup `--no-modify-path`），`. .\env.ps1` 激活 |
-| 依赖 | 仅 `windows-sys 0.52`；crate 源走 rsproxy 镜像（`$env:CARGO_HOME\config.toml`） |
-| 产物 | `bin\MeowFollow.exe`，单文件；运行后生成 `bin\MeowFollow.ini` |
-
-## 验收命令
+## 验收
 
 ```powershell
-cd C:\Users\Administrator\Documents\HomeLab\cursor-follow
-. .\env.ps1; cargo build --release          # Finished release profile
-Copy-Item target\release\swallow-follow.exe bin\MeowFollow.exe -Force
-Get-Process MeowFollow                       # 运行中：内存约 11 MB，CPU ≈ 0，托盘有图标
+. .\env.ps1
+cargo test --locked --offline
+cargo build --release --locked --offline
 ```
+
+运行 `bin\MeowFollow.exe`，确认只有一只猫，普通指针变成小点；对照[精灵预览](../sprites/preview.png)检查走跑、出爪、翻滚、摇晃和睡醒。调音量应听到喵声，关闭互动音效后动作仍在。隐藏时原指针恢复，再显示时重新启用，退出后原方案保持不变。

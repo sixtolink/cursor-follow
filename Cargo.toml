@@ -1,13 +1,14 @@
 [package]
 name = "swallow-follow"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
-description = "喵随：跟着鼠标跑的小黑猫 + 鼠标本体指示器（托盘可设置，无依赖）"
+description = "喵随：会追逐、拍爪、撒娇和打盹的有声桌面猫咪指针"
 
 [dependencies]
 windows-sys = { version = "0.52", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Security",
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",
   "Win32_System_Registry",
