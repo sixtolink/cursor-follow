@@ -8,6 +8,8 @@ mod cat;
 mod face;
 mod rig;
 mod i18n;
+#[cfg(windows)]
+mod update;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -25,7 +27,7 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::System::WindowsProgramming::{GetPrivateProfileStringW, WritePrivateProfileStringW};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT};
-use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_MODIFY, NIM_DELETE};
+use windows_sys::Win32::UI::Shell::{ShellExecuteW, Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_MODIFY, NIM_DELETE, NIF_INFO, NIIF_INFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 static MOUSE: &[u8] = include_bytes!("../sprites/mouse.bin");
@@ -39,6 +41,8 @@ const ID_AUTOSTART: usize = 4;
 const ID_RESTORE: usize = 5;
 const ID_QUIT: usize = 6;
 const ID_SOUND: usize = 7;
+const ID_UPDATE_CHECK: usize = 8;
+const ID_UPDATE_AUTO: usize = 9;
 const ID_SIZE0: usize = 10;
 const ID_SPEED0: usize = 20;
 const ID_VOL0: usize = 30;
@@ -385,6 +389,9 @@ unsafe fn show_menu(hwnd: HWND) {
     let lm = CreatePopupMenu(); let lg = i18n::current();
     sub_item(lm, ID_LANG0, i18n::lang_auto(), lg == 0); sub_item(lm, ID_LANG0 + 1, "中文", lg == 1); sub_item(lm, ID_LANG0 + 2, "English", lg == 2);
     AppendMenuW(menu, MF_POPUP, lm as usize, wide(i18n::language()).as_ptr());
+    #[cfg(windows)]
+    { let label = match update::STATE.load(Relaxed) { update::LATEST => i18n::update_latest().to_string(), update::FAILED => i18n::update_failed().to_string(), update::NEW => update::VER.lock().ok().and_then(|g| g.clone()).map(|v| i18n::update_new_menu(&v)).unwrap_or_else(|| i18n::update_check().to_string()), _ => i18n::update_check().to_string() };
+      sub_item(menu, ID_UPDATE_CHECK, &label, false); sub_item(menu, ID_UPDATE_AUTO, i18n::update_auto(), update::AUTO.load(Relaxed)); }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING | if AUTOSTART.load(Relaxed) { MF_CHECKED } else { 0 }, ID_AUTOSTART, wide(i18n::autostart()).as_ptr());
     AppendMenuW(menu, MF_STRING, ID_RESTORE, wide(i18n::restore()).as_ptr());
@@ -439,6 +446,10 @@ unsafe fn handle_command(id: usize) {
             PREVIEW.store(on, Relaxed);
         }
         ID_PAD => { let v = !SHOW_PAD.load(Relaxed); SHOW_PAD.store(v, Relaxed); ini_set("mousepad", v as i32); }
+        #[cfg(windows)]
+        ID_UPDATE_AUTO => { let v = !update::AUTO.load(Relaxed); update::AUTO.store(v, Relaxed); ini_set("updatecheck", v as i32); }
+        #[cfg(windows)]
+        ID_UPDATE_CHECK => { if update::STATE.load(Relaxed) == update::NEW { ShellExecuteW(0, wide("open").as_ptr(), wide(update::RELEASE_URL).as_ptr(), null(), null(), SW_SHOWNORMAL); } else { update::spawn_check(); } }
         ID_AUTOSTART => set_autostart(!AUTOSTART.load(Relaxed)),
         ID_RESTORE => {
             let win = WIN.load(Relaxed);
@@ -603,10 +614,17 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
         pointer: pointer::Pointer::default(), audio: sound::Audio::new(),
     })));
     sync_desktop(None);
+    let mut last_update_check = std::time::Instant::now();
+    #[cfg(windows)]
+    { update::TARGET.store(msgw as isize, Relaxed); if update::AUTO.load(Relaxed) { std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(8)); update::spawn_check(); }); } }
     while GetMessageW(&mut msg, 0, 0, 0) > 0 {
         let tick = msg.message == WM_TIMER && msg.hwnd == msgw;
         let refresh_tray = msg.message == WM_COAT && msg.hwnd == win;
-        if !tick && !refresh_tray {
+        #[cfg(windows)]
+        let update_ready = msg.message == update::WM_UPDATE && msg.hwnd == msgw;
+        #[cfg(not(windows))]
+        let update_ready = false;
+        if !tick && !refresh_tray && !update_ready {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
             continue;
@@ -622,6 +640,21 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
                 DestroyIcon(prev);
             }
             last_paint = None;
+        }
+#[cfg(windows)]
+        if tick && update::AUTO.load(Relaxed) && last_update_check.elapsed().as_secs() > 86400 { last_update_check = std::time::Instant::now(); update::spawn_check(); }
+        if update_ready {
+            if update::STATE.load(Relaxed) == update::NEW {
+                if let Some(v) = update::VER.lock().ok().and_then(|g| g.clone()) {
+                    let title: Vec<u16> = i18n::update_title().encode_utf16().collect(); let info: Vec<u16> = i18n::update_new_tip(&v).encode_utf16().collect();
+                    let keep = nid.uFlags; nid.uFlags = NIF_INFO; nid.dwInfoFlags = NIIF_INFO;
+                    let (t, i) = (title.len().min(63), info.len().min(255));
+                    nid.szInfoTitle[..t].copy_from_slice(&title[..t]); nid.szInfo[..i].copy_from_slice(&info[..i]);
+                    Shell_NotifyIconW(NIM_MODIFY, nid);
+                    nid.uFlags = keep; nid.dwInfoFlags = 0;
+                }
+            }
+            continue;
         }
         if !tick || !current_frame(msg.wParam) { continue; }
         if timer != msg.wParam {
@@ -745,6 +778,8 @@ fn main() {
         VOLUME.store(setting("volume", &VOLUMES, 40), Relaxed);
         REPLACE.store(ini_get("replace", 0) != 0, Relaxed); // 默认不替代指针：不盖用户自己的指针方案（小林 2026-12-26 定）
         i18n::init(ini_get("lang", 0));
+    #[cfg(windows)]
+    update::AUTO.store(ini_get("updatecheck", 1) != 0, Relaxed);
     COAT.store(cat::coat(ini_get("coat", 0)).kind as i32, Relaxed);
         let hinst = GetModuleHandleW(null());
         let win = make_window(hinst, "MeowFollow", 1, 1);

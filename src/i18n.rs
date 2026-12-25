@@ -43,6 +43,14 @@ pub fn warn_tray() -> &'static str { pick("托盘不可用，未替代指针。"
 pub fn restore_question() -> &'static str { pick("把系统指针恢复为 Windows 默认？\n\n当前的指针方案会被替换（文件不会删除，可以重新装回）。", "Restore Windows default pointers?\n\nYour current pointer scheme will be replaced (files are kept, you can reinstall it).") }
 pub fn cli_help() -> &'static str { pick("喵随 MeowFollow 0.5 · 右键托盘选猫和设置音效，Ctrl+Alt+Shift+S 显隐，Ctrl+Alt+Shift+Q 退出", "MeowFollow 0.5 · right-click the tray icon for cats and settings, Ctrl+Alt+Shift+S show/hide, Ctrl+Alt+Shift+Q quit") }
 
+pub fn update_check() -> &'static str { pick("检查更新", "Check for updates") }
+pub fn update_auto() -> &'static str { pick("自动检查更新", "Check for updates automatically") }
+pub fn update_latest() -> &'static str { pick("已是最新版本", "Up to date") }
+pub fn update_failed() -> &'static str { pick("检查失败，点此重试", "Check failed — click to retry") }
+pub fn update_title() -> &'static str { pick("喵随有新版本", "MeowFollow update") }
+pub fn update_new_menu(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("发现新版本 {v}，点击打开下载页") } else { format!("New version {v} — click to open") } }
+pub fn update_new_tip(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("发现新版本 {v}。右键托盘菜单可打开下载页。") } else { format!("Version {v} is available. Open the download page from the tray menu.") } }
+
 #[cfg(test)]
 mod tests {
     use super::*;
