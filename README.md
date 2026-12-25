@@ -1,6 +1,6 @@
 # 喵随 MeowFollow（cursor-follow）
 
-一只跟着鼠标跑的小黑猫，加一个挂在铃铛下、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 写的，只依赖 `windows-sys`，单个 exe，托盘菜单可设置，无服务、无配置目录（设置存在 exe 旁的 `MeowFollow.ini`）。
+一只跟着鼠标跑的小黑猫，加一个挂在尾巴下、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 写的，只依赖 `windows-sys`，单个 exe，托盘菜单可设置，无服务、无配置目录（设置存在 exe 旁的 `MeowFollow.ini`）。
 
 ## 灵感来源
 
