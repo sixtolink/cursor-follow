@@ -61,6 +61,7 @@ static WHEEL: AtomicI32 = AtomicI32::new(0);
 static PREVIEW: AtomicBool = AtomicBool::new(false);
 static EXE: OnceLock<std::path::PathBuf> = OnceLock::new();
 static EXITING: AtomicBool = AtomicBool::new(false);
+static KHOOK: AtomicIsize = AtomicIsize::new(0);
 thread_local! { static DESKTOP: RefCell<Option<Desktop>> = const { RefCell::new(None) }; }
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
@@ -250,6 +251,7 @@ impl Desktop {
         self.timer = self.timer.wrapping_add(1).max(1);
         self.hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), GetModuleHandleW(null()), 0);
         if self.hook == 0 { return false; }
+        KHOOK.store(SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_proc), GetModuleHandleW(null()), 0), Relaxed);
         if SetTimer(self.msgw, self.timer, 15, None) == 0 {
             self.release(false);
             return false;
@@ -265,8 +267,9 @@ impl Desktop {
     unsafe fn release(&mut self, timer_started: bool) {
         let timer_ok = !timer_started || KillTimer(self.msgw, self.timer) != 0;
         let hook_ok = UnhookWindowsHookEx(self.hook) != 0;
+        let kh = KHOOK.swap(0, Relaxed); let khook_ok = kh == 0 || UnhookWindowsHookEx(kh) != 0;
         self.hook = 0;
-        if !timer_ok || !hook_ok {
+        if !timer_ok || !hook_ok || !khook_ok {
             // 不能确认已解绑时，禁止再次安装，交由线程退出释放系统资源。
             EXITING.store(true, Relaxed);
             VISIBLE.store(false, Relaxed);
@@ -471,6 +474,23 @@ unsafe fn handle_command(id: usize) {
 }
 
 // 只缓存按钮边沿，避免短于一帧的点击丢失。不消费按键，不在回调内播放或绘制。
+/// 有些鼠标驱动（如 ROG Armoury Crate）把侧键模拟成键盘“前进/后退”（VK_BROWSER_BACK/FORWARD）或 VK_XBUTTON1/2，
+/// 鼠标钩子收不到，这里用键盘低级钩子兜底成 X1/X2。
+unsafe extern "system" fn key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0 && lp != 0 && VISIBLE.load(Relaxed) {
+        let msg = wp as u32;
+        if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP {
+            let vk = (*(lp as *const KBDLLHOOKSTRUCT)).vkCode;
+            let bit = match vk { 0xA6 | 0x5B => 8, 0xA7 | 0x5C => 16, _ => 0 };
+            if bit != 0 {
+                if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN { BUTTONS.fetch_or(bit, Relaxed); PRESSED.fetch_or(bit, Relaxed); }
+                else { BUTTONS.fetch_and(!bit, Relaxed); }
+            }
+        }
+    }
+    CallNextHookEx(0, code, wp, lp)
+}
+
 unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 && lp != 0 && VISIBLE.load(Relaxed) {
         let msg = wp as u32;
