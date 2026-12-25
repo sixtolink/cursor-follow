@@ -1,6 +1,6 @@
 [package]
 name = "swallow-follow"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "喵随：会追逐、拍爪、撒娇和打盹的有声桌面猫咪指针"
 
