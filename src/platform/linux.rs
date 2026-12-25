@@ -84,7 +84,7 @@ fn key_code(key: char) -> Option<Code> {
 fn xerr(error: impl std::fmt::Display) -> InitError { InitError::Other(error.to_string()) }
 
 /// 发请求 + 取回复：把 ConnectionError 并进 ReplyError，省掉每处 and_then 的类型拼接。
-fn reply<T>(cookie: Result<x11rb::cookie::Cookie<'_, RustConnection, T>, x11rb::errors::ConnectionError>) -> Result<T, x11rb::errors::ReplyError> {
+fn reply<T: x11rb::x11_utils::TryParse>(cookie: Result<x11rb::cookie::Cookie<'_, RustConnection, T>, x11rb::errors::ConnectionError>) -> Result<T, x11rb::errors::ReplyError> {
     match cookie { Ok(cookie) => cookie.reply(), Err(error) => Err(error.into()) }
 }
 
