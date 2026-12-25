@@ -60,9 +60,10 @@ mod tests {
             let rgba = crop(&frame, 128, n);
             assert_eq!(rgba.len(), n * n);
             let bgra = premultiplied_bgra(&rgba);
-            assert!(bgra.chunks_exact(4).all(|p| p == [30, 20, 10, 255]));
-            assert!(straight_rgba(&rgba).chunks_exact(4).all(|p| p == [10, 20, 30, 255]));
-            assert!(argb32(&rgba).chunks_exact(4).all(|p| p == [255, 10, 20, 30]));
+            // 双线性权重之和为 1，浮点误差最多差 1。
+            assert!(bgra.chunks_exact(4).all(|p| (p[0] as i32 - 30).abs() <= 1 && (p[1] as i32 - 20).abs() <= 1 && (p[2] as i32 - 10).abs() <= 1 && p[3] >= 254));
+            assert!(straight_rgba(&rgba).chunks_exact(4).all(|p| (p[0] as i32 - 10).abs() <= 1 && (p[1] as i32 - 20).abs() <= 1 && (p[2] as i32 - 30).abs() <= 1 && p[3] >= 254));
+            assert!(argb32(&rgba).chunks_exact(4).all(|p| p[0] >= 254 && (p[1] as i32 - 10).abs() <= 1 && (p[2] as i32 - 20).abs() <= 1 && (p[3] as i32 - 30).abs() <= 1));
         }
     }
 

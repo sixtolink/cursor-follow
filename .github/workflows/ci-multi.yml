@@ -29,21 +29,7 @@ jobs:
           cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
-            PY=$(command -v python3 || command -v python)
-            "$PY" - <<'PY'
-            import re
-            for line in open('cargo-test.log', encoding='utf-8', errors='replace'):
-                line = line.rstrip()
-                m = re.match(r'^(.+?):(\d+):(\d+): (error|warning): (.*)$', line.strip())
-                if m and m.group(4) == 'error':
-                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(5)[:300]}")
-                elif line.startswith('error:') or line.startswith('error['):
-                    print(f"::error::{line.strip()[:300]}")
-                elif line.startswith('test ') and line.endswith('FAILED'):
-                    print(f"::error file=Cargo.toml::{line.strip()}")
-                elif 'panicked at' in line:
-                    print(f"::error::{line.strip()[:300]}")
-            PY
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-test.log --tests
             exit "$status"
           fi
       - name: Build
@@ -53,16 +39,7 @@ jobs:
           cargo build --release --locked --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
-            PY=$(command -v python3 || command -v python)
-            "$PY" - <<'PY'
-            import re
-            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
-                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
-                if m:
-                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
-                elif line.startswith('error:') or line.startswith('error['):
-                    print(f"::error::{line.strip()[:300]}")
-            PY
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
             exit "$status"
           fi
       - uses: actions/upload-artifact@v4
@@ -87,21 +64,7 @@ jobs:
           cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
-            PY=$(command -v python3 || command -v python)
-            "$PY" - <<'PY'
-            import re
-            for line in open('cargo-test.log', encoding='utf-8', errors='replace'):
-                line = line.rstrip()
-                m = re.match(r'^(.+?):(\d+):(\d+): (error|warning): (.*)$', line.strip())
-                if m and m.group(4) == 'error':
-                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(5)[:300]}")
-                elif line.startswith('error:') or line.startswith('error['):
-                    print(f"::error::{line.strip()[:300]}")
-                elif line.startswith('test ') and line.endswith('FAILED'):
-                    print(f"::error file=Cargo.toml::{line.strip()}")
-                elif 'panicked at' in line:
-                    print(f"::error::{line.strip()[:300]}")
-            PY
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-test.log --tests
             exit "$status"
           fi
       - name: Build (aarch64)
@@ -111,16 +74,7 @@ jobs:
           cargo build --release --locked --target aarch64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
-            PY=$(command -v python3 || command -v python)
-            "$PY" - <<'PY'
-            import re
-            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
-                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
-                if m:
-                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
-                elif line.startswith('error:') or line.startswith('error['):
-                    print(f"::error::{line.strip()[:300]}")
-            PY
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
             exit "$status"
           fi
       - name: Build (x86_64)
@@ -130,16 +84,7 @@ jobs:
           cargo build --release --locked --target x86_64-apple-darwin --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
-            PY=$(command -v python3 || command -v python)
-            "$PY" - <<'PY'
-            import re
-            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
-                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
-                if m:
-                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
-                elif line.startswith('error:') or line.startswith('error['):
-                    print(f"::error::{line.strip()[:300]}")
-            PY
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
             exit "$status"
           fi
       - name: Package (universal binary + minimal .app bundle)
@@ -201,21 +146,7 @@ jobs:
           cargo test --locked --message-format=short 2>&1 | tee cargo-test.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
-            PY=$(command -v python3 || command -v python)
-            "$PY" - <<'PY'
-            import re
-            for line in open('cargo-test.log', encoding='utf-8', errors='replace'):
-                line = line.rstrip()
-                m = re.match(r'^(.+?):(\d+):(\d+): (error|warning): (.*)$', line.strip())
-                if m and m.group(4) == 'error':
-                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(5)[:300]}")
-                elif line.startswith('error:') or line.startswith('error['):
-                    print(f"::error::{line.strip()[:300]}")
-                elif line.startswith('test ') and line.endswith('FAILED'):
-                    print(f"::error file=Cargo.toml::{line.strip()}")
-                elif 'panicked at' in line:
-                    print(f"::error::{line.strip()[:300]}")
-            PY
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-test.log --tests
             exit "$status"
           fi
       - name: Build
@@ -225,16 +156,7 @@ jobs:
           cargo build --release --locked --target x86_64-unknown-linux-gnu --message-format=short 2>&1 | tee cargo-build.log
           status=${PIPESTATUS[0]}
           if [ "$status" != "0" ]; then
-            PY=$(command -v python3 || command -v python)
-            "$PY" - <<'PY'
-            import re
-            for line in open('cargo-build.log', encoding='utf-8', errors='replace'):
-                m = re.match(r'^(.+?):(\d+):(\d+): error: (.*)$', line.strip())
-                if m:
-                    print(f"::error file={m.group(1)},line={m.group(2)},col={m.group(3)}::{m.group(4)[:300]}")
-                elif line.startswith('error:') or line.startswith('error['):
-                    print(f"::error::{line.strip()[:300]}")
-            PY
+            "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
             exit "$status"
           fi
       - uses: actions/upload-artifact@v4
