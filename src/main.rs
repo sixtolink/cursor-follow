@@ -243,7 +243,7 @@ fn make_icon(frame: &[u8]) -> HICON { unsafe {
     let mut color_bits: *mut c_void = null_mut();
     let color = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut color_bits, 0, 0);
     let out = std::slice::from_raw_parts_mut(color_bits as *mut u8, w * h * 4);
-    let spr = SPR as usize; let (cx0, cy0, cw) = (14.0f32, 18.0f32, 60.0f32);   // 头像裁切区（128 坐标）
+    let spr = SPR as usize; let (cx0, cy0, cw) = (12.0f32, 4.0f32, 74.0f32);   // 头像裁切区（128 坐标）
     let row = ((w + 31) / 32) * 4;
     let mut mask_topdown = vec![0xFFu8; row * h];
     let px = |xx: usize, yy: usize, c: usize| -> f32 { frame[(yy * spr + xx) * 4 + c] as f32 };
