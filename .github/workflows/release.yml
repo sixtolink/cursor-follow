@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Create draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -86,6 +87,7 @@ jobs:
           esac
           ls -la MeowFollow-$tag-* Xiaoyugan-cursors-$tag.zip 2>/dev/null || true
       - name: Upload assets
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -99,6 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Publish release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
