@@ -2,6 +2,14 @@
 
 一只跟着鼠标跑的小黑猫，加一个挂在尾巴下、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 写的，只依赖 `windows-sys`，单个 exe，托盘菜单可设置，无服务、无配置目录（设置存在 exe 旁的 `MeowFollow.ini`）。
 
+## 下载安装
+
+到 [Releases](https://github.com/sixtolink/cursor-follow/releases) 下载 `MeowFollow-vX.Y.Z-win-x64.zip`：解压后双击 `MeowFollow.exe` 即运行，无需安装；退出用托盘菜单。小鱼干主题系统指针在同一 Release 的 `Xiaoyugan-cursors-vX.Y.Z.zip`，解压后双击 `安装.bat`。
+
+## 许可证
+
+[MIT](LICENSE)。
+
 ## 灵感来源
 
 灵感来自 **Bitan Paul（@bitan_builds）的 Cat Cursor**（<https://github.com/brocketdesign/cat-cursor>）：把系统指针换成一只会追着鼠标跑、按动作换动画的小黑猫。本项目是受它启发的 Windows 端独立实现，代码与美术均为自绘，未使用其素材；精灵形象由灼晚设计，并参考了本地 ComfyUI（SDXL）生成的概念图。
