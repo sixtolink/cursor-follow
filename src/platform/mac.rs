@@ -18,7 +18,7 @@ use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy, NSBackingStoreType,
     NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
-    NSImage, NSMenu, NSMenuItem, NSPoint, NSRect, NSScreen, NSSize, NSStatusBar, NSStatusBarButton, NSStatusItem, NSView,
+    NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem, NSView,
     NSVariableStatusItemLength, NSWindow, NSWindowCollectionBehavior, NSWindowLevel, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_graphics::{
@@ -26,7 +26,7 @@ use objc2_core_graphics::{
     CGImageAlphaInfo, CGImageByteOrderInfo, CGWindowLevelKey, CGWindowLevelForKey,
 };
 use objc2_core_foundation::{CFData, CFRetained, CFType, CGFloat};
-use objc2_foundation::{NSActivityOptions, NSAutoreleasePool, NSLocale, NSProcessInfo, NSTimer, NSString, NSURL};
+use objc2_foundation::{NSActivityOptions, NSAutoreleasePool, NSLocale, NSPoint, NSProcessInfo, NSRect, NSSize, NSTimer, NSString, NSURL};
 use objc2_quartz_core::CALayer;
 use objc2_service_management::SMAppService;
 
@@ -299,7 +299,7 @@ impl Desktop for MacDesktop {
     fn screen_bounds(&self, point: (i32, i32)) -> (i32, i32, i32, i32) {
         let p = self.to_appkit(point.0, point.1);
         let screens = NSScreen::screens(self.mtm);
-        for screen in &screens {
+        for screen in screens.iter() {
             let r = screen.frame();
             if p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height {
                 return self.physical_rect(r);
@@ -351,7 +351,7 @@ impl Desktop for MacDesktop {
     /// SMAppService.mainAppService（macOS 13+）：不在 MeowFollow.app 包里运行时注册失败 → false，调用方弹 warn_autostart。
     fn set_autostart(&mut self, on: bool) -> bool {
         let service = unsafe { SMAppService::mainAppService() };
-        let result = if on { service.registerAndReturnError() } else { service.unregisterAndReturnError() };
+        let result = unsafe { if on { service.registerAndReturnError() } else { service.unregisterAndReturnError() } };
         match result {
             Ok(()) => true,
             Err(error) => { eprintln!("autostart: {error:?}"); false }
@@ -439,7 +439,7 @@ pub fn desktop() -> Result<Box<dyn Desktop>, InitError> {
     // 热键（§4.8）：manager 必须在主线程创建；事件在主线程回调，直接派发，不在主线程就进邮箱。
     let manager = GlobalHotKeyManager::new().ok();
     GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {
-        if event.state == HotkeyState::Pressed {
+        if event.state == HotKeyState::Pressed {
             if let Some(id) = hotkey_id(event.id) {
                 if MainThreadMarker::new().is_some() { deliver(Event::Hotkey(id)); } else { super::post(Event::Hotkey(id)); }
             }
