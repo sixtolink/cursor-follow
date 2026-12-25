@@ -1,10 +1,12 @@
-"""喵随 · 小黑猫精灵与托盘图标生成器。
-输出 sprites.bin（SWAL）、icon.ico、preview.png。用法：
+"""喵随 · 小黑猫精灵与托盘图标生成器（ComfyUI 概念图版）。
+输出 sprites.bin（SWA2）、icon.ico、preview.png。用法：
 C:\\AI\\venv\\Scripts\\python.exe -X utf8 sprites\\gen_sprites.py
 
 状态（帧数）：0 待机 16 / 1 奔跑 12 / 2 扑抓 8 / 3 警觉 8 / 4 跳跃 8 /
 5 竖耳听 8 / 6 舔爪 8 / 7 伸懒腰 8。每帧 128×128 RGBA，面向左。
 鼻尖锚点 FACE 与 src/main.rs 的 FACE 保持一致。
+SWA2 每帧记录：u8 state + u16 w + u16 h + u16 ax + u16 ay + RGBA；
+ax/ay 是这一帧尾巴末节（尾尖圆头中心）在 128 坐标系里的位置。
 """
 import os, struct, math, io
 from PIL import Image, ImageDraw, ImageFilter, ImageChops, ImageFont
@@ -16,22 +18,25 @@ N = S * SS
 FACE = (20.0, 52.0)            # 鼻尖在精灵里的位置（与 src/main.rs FACE 同步）
 ANCH = (FACE[0] * SS, FACE[1] * SS)
 
-# —— 颜色 ——
-FUR_TOP = (37, 41, 53)         # 顶部受光的墨黑
-FUR_MID = (23, 26, 35)
-FUR_BOT = (10, 11, 16)
-OUTLINE = (252, 250, 243, 255) # 贴纸白边
-SHADOW = (10, 14, 20, 255)
-IRIS = (249, 201, 88, 255)
-IRIS_RIM = (214, 155, 47, 255)
-PUPIL = (12, 14, 20, 255)
-GLINT = (255, 255, 250, 255)
-NOSE = (246, 138, 152, 255)
-MOUTH = (170, 128, 140, 255)
-EAR_IN = (142, 83, 97, 255)
-EYELINE = (150, 133, 150, 255)
-TOE = (66, 70, 86, 255)
-HILITE = (86, 93, 115)
+# —— 颜色：按 ComfyUI 概念图（cat_00006_ / cat_00008_）——
+FUR_TOP = (95, 95, 101)        # 深灰黑毛，顶部微亮
+FUR_MID = (81, 81, 85)
+FUR_BOT = (64, 64, 69)
+OUTLINE = (35, 36, 38, 255)     # 柔和的深色线稿（不是白边）
+SHADOW = (14, 15, 18, 255)
+IRIS = (249, 216, 130, 255)    # 琥珀黄瞳
+IRIS_RIM = (210, 160, 64, 255)
+PUPIL = (25, 22, 25, 255)
+GLINT = (255, 253, 238, 255)
+SCLERA = (249, 244, 228, 255)
+NOSE = (224, 133, 148, 255)
+MOUTH = (42, 42, 46, 255)
+EAR_IN = (242, 172, 181, 255)  # 粉内耳
+EAR_IN_D = (190, 116, 132, 255)
+EYELINE = (42, 42, 46, 255)
+TOE = (58, 58, 63, 255)
+HILITE = (124, 124, 132)
+BLUSH = (242, 172, 181, 225)
 
 
 def sc(v):
@@ -92,7 +97,7 @@ def bez2(p0, p1, p2, n=12):
             for t in [i / n for i in range(n + 1)]]
 
 
-def add_tail(m, p0, p1, p2, p3, r0=6.4, r1=5.0):
+def add_tail(m, p0, p1, p2, p3, r0=6.8, r1=5.2):
     pts = bez(p0, p1, p2, p3)
     d = ImageDraw.Draw(m)
     for i, (x, y) in enumerate(pts):
@@ -106,62 +111,73 @@ def curve(d, pts, color, width):
            width=max(1, round(sc(width))), joint='curve')
 
 
-def draw_eye(d, cx, cy, rx, ry, mode='open'):
+def draw_eye(d, cx, cy, mode='open'):
+    """概念图式的侧脸单眼：琥珀黄瞳、竖瞳、深色眼线。"""
     if mode in ('closed', 'happy'):
-        box = (round(sc(cx - rx)), round(sc(cy - ry * 0.45)), round(sc(cx + rx)), round(sc(cy + ry * 0.55)))
-        d.arc(box, 196, 344, fill=EYELINE, width=max(1, round(sc(2.1))))
+        curve(d, bez2((cx - 8.6, cy + 1.0), (cx - 1.5, cy + 5.2), (cx + 8.4, cy + 0.6)), OUTLINE, 2.2)
+        curve(d, [(cx + 8.2, cy + 0.8), (cx + 10.6, cy - 0.6)], OUTLINE, 1.3)
         return
-    k = 0.60
+    ex, ey, ix, iy, px, py = 8.5, 10.9, 6.5, 9.0, 2.4, 7.0
     if mode == 'wide':
-        rx *= 1.06
-        ry *= 1.06
-        k = 0.74
+        ex, ey, ix, iy, px, py = 9.0, 11.4, 6.9, 9.4, 2.0, 7.6
     elif mode == 'focus':
-        k = 0.50
-    d.ellipse((round(sc(cx - rx)), round(sc(cy - ry)), round(sc(cx + rx)), round(sc(cy + ry))), fill=IRIS)
-    d.arc((round(sc(cx - rx)), round(sc(cy - ry)), round(sc(cx + rx)), round(sc(cy + ry))),
-          8, 172, fill=IRIS_RIM, width=max(1, round(sc(1.1))))
-    prx, pry = rx * k * 0.96, ry * k * 1.10
-    px, py = cx - rx * 0.10, cy + ry * 0.01
-    d.ellipse((round(sc(px - prx)), round(sc(py - pry)), round(sc(px + prx)), round(sc(py + pry))), fill=PUPIL)
-    gx, gy = px - rx * 0.42, py - ry * 0.42
-    gr = max(1.1, rx * 0.26)
-    d.ellipse((round(sc(gx - gr)), round(sc(gy - gr)), round(sc(gx + gr)), round(sc(gy + gr))), fill=GLINT)
-    gx2, gy2 = px + rx * 0.30, py + ry * 0.34
-    gr2 = max(0.55, rx * 0.12)
-    d.ellipse((round(sc(gx2 - gr2)), round(sc(gy2 - gr2)), round(sc(gx2 + gr2)), round(sc(gy2 + gr2))),
-              fill=(255, 255, 250, 225))
+        px, py = 1.8, 7.8
+    d.ellipse((round(sc(cx - ex)), round(sc(cy - ey)), round(sc(cx + ex)), round(sc(cy + ey))), fill=OUTLINE)
+    d.ellipse((round(sc(cx - ex + 1.6)), round(sc(cy - ey + 1.6)), round(sc(cx + ex - 1.2)), round(sc(cy + ey - 1.6))), fill=SCLERA)
+    d.ellipse((round(sc(cx - ix + 1.0)), round(sc(cy - iy + 0.1)), round(sc(cx + ix + 1.0)), round(sc(cy + iy + 0.1))), fill=IRIS)
+    d.arc((round(sc(cx - ix + 1.0)), round(sc(cy - iy + 0.1)), round(sc(cx + ix + 1.0)), round(sc(cy + iy + 0.1))),
+          20, 160, fill=IRIS_RIM, width=max(1, round(sc(0.9))))
+    pcx, pcy = cx + 0.9, cy + 0.3
+    d.ellipse((round(sc(pcx - px)), round(sc(pcy - py)), round(sc(pcx + px)), round(sc(pcy + py))), fill=PUPIL)
+    d.ellipse((round(sc(pcx - px * 1.5)), round(sc(pcy - py * 0.62)), round(sc(pcx - px * 0.1)), round(sc(pcy - py * 0.19))), fill=GLINT)
+    d.ellipse((round(sc(pcx + px * 0.35)), round(sc(pcy + py * 0.46)), round(sc(pcx + px * 0.95)), round(sc(pcy + py * 0.70))),
+              fill=(255, 253, 238, 210))
+    # 上眼睑加粗 + 一点小睫毛
+    d.arc((round(sc(cx - ex)), round(sc(cy - ey)), round(sc(cx + ex)), round(sc(cy + ey))),
+          195, 345, fill=OUTLINE, width=max(1, round(sc(2.0))))
+    curve(d, [(cx + 5.8, cy - 9.4), (cx + 8.2, cy - 11.0)], OUTLINE, 1.2)
 
 
 def head(mode='open', ears=0.0, hup=0.0, mouth='closed'):
     """返回（头部遮罩、旋转后的五官层）。ears 0 正常、1 竖耳；hup>0 抬头（绕鼻尖转）。"""
     hm = blank()
-    ltip = 12.6 - 6.0 * ears
-    rtip = 11.4 - 6.0 * ears
-    le = [(22.2, 32.2), (27.1, ltip), (38.8, 25.6)]
-    re = [(56.2, 25.6), (67.3, rtip), (72.8, 32.4)]
+    le = [(21.8, 33.0), (26.6, 10.2 - 3.2 * ears), (39.0, 25.8)]
+    re = [(55.8, 25.8), (67.2, 9.4 - 3.2 * ears), (73.0, 33.0)]
     round_poly(hm, le, 2.4)
     round_poly(hm, re, 2.4)
     ell(hm, 48.0, 49.0, 26.0, 23.4)
     ell(hm, 27.2, 55.2, 10.0, 8.2)
+    # 脸颊的毛簇
+    round_poly(hm, [(67.8, 54.6), (79.0, 58.0), (69.0, 62.2)], 1.4)
+    round_poly(hm, [(64.8, 62.6), (76.0, 67.8), (66.2, 70.2)], 1.3)
 
     feat = Image.new('RGBA', (N, N), (0, 0, 0, 0))
     d = ImageDraw.Draw(feat)
-    d.polygon(P([(26.5, 29.0), (27.8, 18.0 - 4.6 * ears), (35.0, 25.8)]), fill=EAR_IN)
-    d.polygon(P([(59.6, 25.8), (66.6, 17.0 - 4.6 * ears), (69.3, 29.0)]), fill=EAR_IN)
-    draw_eye(d, 35.6, 45.4, 7.3, 8.2, mode)
-    draw_eye(d, 53.0, 44.9, 6.7, 7.7, mode)
-    # 鼻子：椭圆左缘正好落在 FACE.x = 20
-    nx0, nx1, ny0, ny1 = 20.0, 27.0, 49.6, 54.9
-    d.ellipse((round(sc(nx0)), round(sc(ny0)), round(sc(nx1)), round(sc(ny1))), fill=NOSE)
-    d.ellipse((round(sc(22.2)), round(sc(50.4)), round(sc(24.4)), round(sc(52.0))), fill=(255, 205, 208, 190))
+    # 粉色内耳
+    left = [(25.4, 30.6), (27.5, 16.8 - 2.8 * ears), (35.4, 26.2)]
+    right = [(59.2, 26.2), (66.5, 15.8 - 2.8 * ears), (69.8, 30.6)]
+    for poly in (left, right):
+        d.polygon(P(poly), fill=EAR_IN)
+        d.line(P(poly + [poly[0]]), fill=EAR_IN_D, width=max(1, round(sc(0.9))), joint='curve')
+    curve(d, [(29.2, 24.4), (29.8, 19.4)], (250, 202, 207, 200), 0.8)
+    curve(d, [(63.5, 24.6), (64.8, 19.0)], (250, 202, 207, 200), 0.8)
+    draw_eye(d, 36.4, 45.7, mode)
+    # 腮红
+    bl = Image.new('RGBA', (N, N), (0, 0, 0, 0))
+    ImageDraw.Draw(bl).ellipse((round(sc(24.8)), round(sc(56.8)), round(sc(34.2)), round(sc(61.2))), fill=BLUSH)
+    bl = bl.filter(ImageFilter.GaussianBlur(0.45 * SS))
+    feat.alpha_composite(bl)
+    # 鼻子：椭圆左缘压 FACE.x = 20
+    d.ellipse((round(sc(20.0)), round(sc(49.6)), round(sc(26.6)), round(sc(54.3))), fill=NOSE)
     if mouth == 'open':
-        d.ellipse((round(sc(20.6)), round(sc(56.4)), round(sc(26.4)), round(sc(61.2))), fill=(70, 34, 48, 255))
-        d.ellipse((round(sc(21.8)), round(sc(58.2)), round(sc(25.4)), round(sc(60.7))), fill=(240, 128, 146, 255))
+        d.ellipse((round(sc(20.8)), round(sc(55.2)), round(sc(26.0)), round(sc(59.6))), fill=(54, 30, 36, 255))
+        d.ellipse((round(sc(21.8)), round(sc(57.4)), round(sc(24.9)), round(sc(59.1))), fill=(226, 122, 140, 255))
     else:
-        curve(d, bez2((23.6, 55.3), (23.4, 57.0), (23.4, 57.4), 8), MOUTH, 1.15)
-        curve(d, bez2((23.4, 57.4), (21.1, 58.2), (19.4, 56.9), 10), MOUTH, 1.15)
-        curve(d, bez2((23.4, 57.4), (25.7, 58.2), (27.4, 56.9), 10), MOUTH, 1.15)
+        curve(d, bez2((23.2, 54.0), (23.2, 55.6), (23.2, 56.0), 8), MOUTH, 1.15)
+        curve(d, bez2((23.2, 56.0), (21.0, 57.0), (19.2, 55.8), 10), MOUTH, 1.15)
+        curve(d, bez2((23.2, 56.0), (25.4, 57.0), (27.2, 55.8), 10), MOUTH, 1.15)
+    # 脸颊毛流一小笔
+    curve(d, bez2((62.0, 58.0), (66.5, 60.5), (68.0, 64.5)), (55, 55, 60, 150), 0.9)
 
     if abs(hup) > 0.01:
         hm = hm.rotate(-hup, center=ANCH, resample=Image.BICUBIC)
@@ -175,32 +191,45 @@ def leg(root, foot, r1, r2=None, paw=None):
     return {'pts': [root, foot], 'rs': [r1, r2 if r2 is not None else r1], 'paw': paw}
 
 
+_TAIL_TIP = (0.0, 0.0)
+
+
 def build_body(ellipses, legs, tails):
+    global _TAIL_TIP
     m = blank()
     for e in ellipses:
         ell(m, *e)
+    # 胸口毛簇：贴着第一块（胸/肩）椭圆的左缘，随姿势一起动
+    if ellipses:
+        cx, cy, rx, ry = ellipses[0]
+        round_poly(m, [(cx - rx + 3.0, cy - 12.0), (cx - rx - 4.5, cy - 8.0), (cx - rx + 3.0, cy - 2.0)], 0.9)
+        round_poly(m, [(cx - rx + 2.5, cy + 1.5), (cx - rx - 5.0, cy + 7.5), (cx - rx + 4.0, cy + 11.5)], 0.9)
     for lg in legs:
         pts, rs = lg['pts'], lg['rs']
         for i in range(len(pts) - 1):
             capsule(m, pts[i], pts[i + 1], rs[i], rs[i + 1])
         if lg.get('paw'):
             ell(m, *lg['paw'])
+    norm = []
     for t in tails:
         if len(t) == 8 and isinstance(t[0], (int, float)):
             t = ((t[0], t[1]), (t[2], t[3]), (t[4], t[5]), (t[6], t[7]))
         add_tail(m, *t)
+        norm.append(t)
+    if norm:
+        _TAIL_TIP = (norm[0][-1][0], norm[0][-1][1])
     return m
 
 
 def compose(M, feat, details=()):
     out = Image.new('RGBA', (N, N), (0, 0, 0, 0))
-    dil = M.filter(ImageFilter.GaussianBlur(3.0 * SS)).point(lambda v: 255 if v > 26 else 0)
+    dil = M.filter(ImageFilter.GaussianBlur(1.9 * SS)).point(lambda v: 255 if v > 26 else 0)
     shadow = Image.new('RGBA', (N, N), SHADOW)
-    sa = dil.filter(ImageFilter.GaussianBlur(2.2 * SS))
-    shadow.putalpha(sa.point(lambda v: int(v * 0.26)))
-    out.alpha_composite(shadow, (round(1.6 * SS), round(2.6 * SS)))
+    sa = dil.filter(ImageFilter.GaussianBlur(1.6 * SS))
+    shadow.putalpha(sa.point(lambda v: int(v * 0.18)))
+    out.alpha_composite(shadow, (round(1.0 * SS), round(1.8 * SS)))
     out.paste(OUTLINE, (0, 0), dil)
-    # 毛色：上浅下深，依然是墨黑
+    # 毛色：深灰黑，上浅下深
     yy = np.linspace(0, 1, N, dtype=np.float32)
     top = np.array(FUR_TOP, dtype=np.float32)
     mid = np.array(FUR_MID, dtype=np.float32)
@@ -222,13 +251,13 @@ def compose(M, feat, details=()):
 
     hl = blank()
     ell(hl, 44.0, 33.0, 17.0, 8.0)
-    shade(hl, HILITE, 0.26, 2.6)
+    shade(hl, HILITE, 0.22, 2.6)
     hl = blank()
     ell(hl, 82.0, 78.0, 22.0, 9.0)
-    shade(hl, HILITE, 0.20, 3.0)
+    shade(hl, HILITE, 0.18, 3.0)
     bl = blank()
     ell(bl, 61.0, 84.0, 12.0, 15.0)
-    shade(bl, (54, 59, 74), 0.30, 3.2)
+    shade(bl, (104, 104, 112), 0.25, 3.2)
     cat_rgba.alpha_composite(feat)
     if details:
         layer = Image.new('RGBA', (N, N), (0, 0, 0, 0))
@@ -258,14 +287,17 @@ def compose(M, feat, details=()):
 def render(body_m, mode='open', ears=0.0, hup=0.0, mouth='closed', details=()):
     hm, feat = head(mode=mode, ears=ears, hup=hup, mouth=mouth)
     M = ImageChops.lighter(body_m, hm)
-    return compose(M, feat, details).resize((S, S), Image.LANCZOS)
+    out = compose(M, feat, details).resize((S, S), Image.LANCZOS)
+    tx, ty = _TAIL_TIP
+    out.info['tail_tip'] = (max(0, min(S - 1, int(round(tx)))), max(0, min(S - 1, int(round(ty)))))
+    return out
 
 
 def icon_source():
-    """托盘图标：只有猫头，白边完整，透明底。"""
+    """托盘图标备用：只有猫头，线稿完整，透明底。"""
     hm, feat = head(mode='open', ears=0.0, hup=0.0)
     full = compose(hm, feat)
-    dil = hm.filter(ImageFilter.GaussianBlur(3.0 * SS)).point(lambda v: 255 if v > 26 else 0)
+    dil = hm.filter(ImageFilter.GaussianBlur(1.9 * SS)).point(lambda v: 255 if v > 26 else 0)
     x0, y0, x1, y1 = dil.getbbox()
     cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
     half = max(x1 - x0, y1 - y0) / 2.0 + 1.9 * SS
@@ -302,7 +334,7 @@ def sit_parts(b=0.0, sway=0.0, tail_phase=0.0, raised=0.0, tail_tip=(109.0, 28.0
         {'pts': pts, 'rs': rs, 'paw': paw},
         leg((67.5, 94.0 + b), (66.0, 109.4 + b), 6.0, 5.8, (65.7, 113.6 + b, 6.6, 4.9)),
     ]
-    tail = ((100.5, 93.0 + b * 0.4), (112.5 + sway, 82.0), (103.5 + sway * 1.3, 57.0),
+    tail = ((100.5, 93.0 + b * 0.4), (118.0 + sway, 83.0), (97.0 + sway * 1.3, 56.0),
             (tail_tip[0] + sway * 1.8, tail_tip[1] + 1.2 * math.cos(tail_phase)))
     return ellipses, legs, [tail]
 
@@ -319,8 +351,8 @@ def stand_parts(b=0.0, sway=0.0, tail_phase=0.0):
         leg((91.0, 96.0 + b), (91.5, 111.5 + b), 5.7, 5.2, (91.0, 114.0 + b, 5.8, 4.3)),
         leg((100.0, 95.0 + b), (103.0, 110.5 + b), 5.6, 5.1, (103.0, 113.0 + b, 5.6, 4.2)),
     ]
-    tail = ((99.0, 88.0 + b * 0.3), (109.0 + sway, 77.0), (102.0 + sway, 52.0),
-            (106.0 + sway, 28.0 + 1.0 * math.cos(tail_phase)))
+    tail = ((99.0, 88.0 + b * 0.3), (116.0 + sway, 80.0), (97.0 + sway, 54.0),
+            (106.0 + sway, 26.0 + 1.0 * math.cos(tail_phase)))
     return ellipses, legs, [tail]
 
 
@@ -534,12 +566,13 @@ for k in range(8):
     tl = [(99.0, 84.0, 112.0 + sway, 72.0, 102.0 + sway, 50.0, 107.0 + sway, 26.0)]
     FR.append((7, render(build_body(s['el'], s['lg'], tl), mode, ears=0.0, hup=hup, mouth=mouth)))
 
-# —— 写出 ——
-out = bytearray(b'SWAL' + struct.pack('<I', len(FR)))
+# —— 写出（SWA2：每帧多带尾尖 ax/ay）——
+out = bytearray(b'SWA2' + struct.pack('<I', len(FR)))
 for st, im in FR:
-    out += struct.pack('<BHH', st, S, S) + im.tobytes()
+    ax, ay = im.info.get('tail_tip', (0, 0))
+    out += struct.pack('<BHHHH', st, S, S, ax, ay) + im.tobytes()
 open(os.path.join(HERE, 'sprites.bin'), 'wb').write(out)
-# 托盘图标：独立猫头（白边完整、透明底）
+# 托盘图标备用：独立猫头（深色线稿完整、透明底）
 head_im = icon_source()
 ico = bytearray(struct.pack('<HHH', 0, 1, 4))
 entries = b''
