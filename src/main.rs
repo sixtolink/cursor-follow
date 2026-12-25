@@ -301,7 +301,7 @@ fn main() {
             let mut layer = bird_layer; let mut cur_size = size0;
             let mut pos = (0f32, 0f32); let mut have = false;
             let mut facing_right = false; let mut state = 0u8; let mut frame = 0usize; let mut last_frame_at = Instant::now();
-            let mut last_presented: Option<(usize, bool)> = None; let mut prev_anchor: f32 = 118.0;
+            let mut last_presented: Option<(usize, bool)> = None; let mut prev_anchor: f32 = fr.anchor[0].0 as f32;
             loop {
                 if QUIT.load(Ordering::Relaxed) { break }
                 let want = (SIZE_PX.load(Ordering::Relaxed) as f32 * dpi).round() as i32;
