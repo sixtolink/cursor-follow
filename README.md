@@ -1,11 +1,20 @@
-# 喵随 MeowFollow
+# 喵随 MeowFollow（cursor-follow）
 
-Windows 桌面猫咪指针。猫咪的姿态由三维骨架实时计算，再投影成二维矢量图。程序和音效都可离线运行。
+一只跟着鼠标跑的小黑猫，加一个挂在铃铛下、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 写的，只依赖 `windows-sys`，单个 exe，托盘菜单可设置，无服务、无配置目录（设置存在 exe 旁的 `MeowFollow.ini`）。
 
-双击 `bin\MeowFollow.exe`，右键托盘猫头 → **猫咪品种**，可选橘白虎斑、玄猫、英短蓝猫、暹罗、三花、银渐层、布偶。点击位置在小圆点中心。
+## 灵感来源
 
-- 在小猫附近画圈，观察它原地换脚、转头和摆尾。移动远一点会追跑，快速甩远可触发跳扑。
-- `Ctrl+Alt+Shift+S` 显示或隐藏，`Ctrl+Alt+Shift+Q` 退出。
-- [小鱼干指针皮肤](cursors/README.md) 可选；解压整个皮肤包，双击 `安装.bat`。要同时看见皮肤和小猫，取消托盘菜单里的「用小猫替代普通指针」。
+灵感来自 **Bitan Paul（@bitan_builds）的 Cat Cursor**（<https://github.com/brocketdesign/cat-cursor>）：把系统指针换成一只会追着鼠标跑、按动作换动画的小黑猫。本项目是受它启发的 Windows 端独立实现，代码与美术均为自绘，未使用其素材；精灵形象由灼晚设计，并参考了本地 ComfyUI（SDXL）生成的概念图。
 
-[操作和设置](docs/运行与快捷键.md) · [七种猫咪预览](sprites/preview.png) · [开发与验收](docs/README.md)
+| 项 | 值 |
+|---|---|
+| 主力机工程 | `C:\Users\Administrator\Documents\HomeLab\cursor-follow` |
+| 可执行文件 | `bin\MeowFollow.exe`（猫 76 帧与鼠标挂件 46 帧精灵内嵌） |
+| 运行 | 双击 exe；托盘图标右键菜单；`Ctrl+Alt+Shift+S` 显隐，`Ctrl+Alt+Shift+Q` 退出 |
+| 文档 | [docs/README.md](docs/README.md)：仓库、路径、环境、验收命令 |
+
+行为：待机（坐着甩尾、眨眼、动耳朵）；移动鼠标就追着跑并随方向转身；左键伏低扑抓、右键坐起警觉、中键腾空跳、滚轮抬头竖耳、侧键 X1 舔爪、X2 伸懒腰。鼠标挂件：左/右/中键与两个侧键按下实时点亮，滚轮按真实方向走箭头。
+
+构建：`. .\env.ps1; cargo build --release`（Rust 工具链隔离在 `.tools\rust`，不进 PATH）。
+
+另含 `cursors/`：与猫同画风的小鱼干主题系统指针工程（`.ani` 写入器已验证系统可加载；安装/卸载脚本齐备，精灵待绘制）。
