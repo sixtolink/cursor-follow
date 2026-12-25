@@ -7,6 +7,7 @@ mod canvas;
 mod cat;
 mod face;
 mod rig;
+mod i18n;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -42,6 +43,7 @@ const ID_SIZE0: usize = 10;
 const ID_SPEED0: usize = 20;
 const ID_VOL0: usize = 30;
 const ID_COAT0: usize = 40;
+const ID_LANG0: usize = 50;
 static COAT: AtomicI32 = AtomicI32::new(0);
 const SIZES: [i32; 5] = [64, 96, 128, 176, 224];
 const VOLUMES: [i32; 4] = [20, 40, 70, 100];
@@ -299,7 +301,7 @@ unsafe fn sync_desktop(painted: Option<usize>) {
             if visible && s.hook == 0 {
                 if !s.start() {
                     VISIBLE.store(false, Relaxed);
-                    warning = Some("无法启动鼠标事件或动画计时器，已隐藏小猫。可从托盘重新显示。");
+                    warning = Some(i18n::warn_hook());
                 }
             } else if !visible && s.hook != 0 {
                 s.stop();
@@ -312,7 +314,7 @@ unsafe fn sync_desktop(painted: Option<usize>) {
                 if enabled == s.pointer.active() { break; }
                 if !s.pointer.set(enabled) {
                     REPLACE.store(false, Relaxed);
-                    warning = Some("无法切换猫咪指针，已停用替代模式。可在 Windows 鼠标设置中重新应用原指针方案。");
+                    warning = Some(i18n::warn_pointer());
                 }
             }
         }
@@ -320,7 +322,7 @@ unsafe fn sync_desktop(painted: Option<usize>) {
     });
     if EXITING.load(Relaxed) { return; }
     if let Some(text) = warning {
-        MessageBoxW(0, wide(text).as_ptr(), wide("喵随").as_ptr(), MB_OK | MB_ICONWARNING);
+        MessageBoxW(0, wide(text).as_ptr(), wide(i18n::app()).as_ptr(), MB_OK | MB_ICONWARNING);
     }
 }
 
@@ -359,32 +361,35 @@ unsafe fn toggle_visible() {
 unsafe fn sub_item(menu: HMENU, id: usize, text: &str, checked: bool) { AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { 0 }, id, wide(text).as_ptr()); }
 unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
-    sub_item(menu, ID_TOGGLE, "显示小猫（Ctrl+Alt+Shift+S）", VISIBLE.load(Relaxed));
-    sub_item(menu, ID_POINTER, "用小猫替代普通指针", REPLACE.load(Relaxed));
+    sub_item(menu, ID_TOGGLE, i18n::toggle(), VISIBLE.load(Relaxed));
+    sub_item(menu, ID_POINTER, i18n::pointer(), REPLACE.load(Relaxed));
     let breeds = CreatePopupMenu();
     for (i, k) in cat::COATS.iter().enumerate() {
-        sub_item(breeds, ID_COAT0+i, k.name, COAT.load(Relaxed) == i as i32);
+        sub_item(breeds, ID_COAT0+i, i18n::coat(i, k.name), COAT.load(Relaxed) == i as i32);
     }
-    AppendMenuW(menu, MF_POPUP, breeds as usize, wide("猫咪品种").as_ptr());
-    sub_item(menu, ID_PAD, "尾巴上的鼠标挂件", SHOW_PAD.load(Relaxed));
-    sub_item(menu, ID_SOUND, "互动音效", SOUND.load(Relaxed));
+    AppendMenuW(menu, MF_POPUP, breeds as usize, wide(i18n::breeds()).as_ptr());
+    sub_item(menu, ID_PAD, i18n::pad(), SHOW_PAD.load(Relaxed));
+    sub_item(menu, ID_SOUND, i18n::sound(), SOUND.load(Relaxed));
     let vm = CreatePopupMenu();
     for (i, &v) in VOLUMES.iter().enumerate() {
         sub_item(vm, ID_VOL0 + i, &format!("{v}%"), VOLUME.load(Relaxed) == v);
     }
-    AppendMenuW(menu, MF_POPUP, vm as usize, wide("音效音量").as_ptr());
+    AppendMenuW(menu, MF_POPUP, vm as usize, wide(i18n::volume()).as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let sm = CreatePopupMenu(); let sz = SIZE_PX.load(Relaxed);
-    for (i, s) in SIZES.iter().enumerate() { sub_item(sm, ID_SIZE0 + i, ["迷你", "小", "中", "大", "特大"][i], *s == sz); }
-    AppendMenuW(menu, MF_POPUP, sm as usize, wide("大小").as_ptr());
+    for (i, s) in SIZES.iter().enumerate() { sub_item(sm, ID_SIZE0 + i, i18n::size_name(i), *s == sz); }
+    AppendMenuW(menu, MF_POPUP, sm as usize, wide(i18n::size()).as_ptr());
     let vm = CreatePopupMenu(); let sp = SPEED.load(Relaxed);
-    for (i, t) in ["慢", "中", "快"].iter().enumerate() { sub_item(vm, ID_SPEED0 + i, t, i as i32 == sp); }
-    AppendMenuW(menu, MF_POPUP, vm as usize, wide("跟随速度").as_ptr());
+    for i in 0..3 { sub_item(vm, ID_SPEED0 + i, i18n::speed_name(i), i as i32 == sp); }
+    AppendMenuW(menu, MF_POPUP, vm as usize, wide(i18n::speed()).as_ptr());
+    let lm = CreatePopupMenu(); let lg = i18n::current();
+    sub_item(lm, ID_LANG0, i18n::lang_auto(), lg == 0); sub_item(lm, ID_LANG0 + 1, "中文", lg == 1); sub_item(lm, ID_LANG0 + 2, "English", lg == 2);
+    AppendMenuW(menu, MF_POPUP, lm as usize, wide(i18n::language()).as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    AppendMenuW(menu, MF_STRING | if AUTOSTART.load(Relaxed) { MF_CHECKED } else { 0 }, ID_AUTOSTART, wide("开机自启").as_ptr());
-    AppendMenuW(menu, MF_STRING, ID_RESTORE, wide("恢复 Windows 默认指针").as_ptr());
+    AppendMenuW(menu, MF_STRING | if AUTOSTART.load(Relaxed) { MF_CHECKED } else { 0 }, ID_AUTOSTART, wide(i18n::autostart()).as_ptr());
+    AppendMenuW(menu, MF_STRING, ID_RESTORE, wide(i18n::restore()).as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    AppendMenuW(menu, MF_STRING, ID_QUIT, wide("退出（Ctrl+Alt+Shift+Q）").as_ptr());
+    AppendMenuW(menu, MF_STRING, ID_QUIT, wide(i18n::quit()).as_ptr());
     let mut pt = POINT { x: 0, y: 0 }; GetCursorPos(&mut pt);
     SetForegroundWindow(hwnd);
     TrackPopupMenuEx(menu, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, hwnd, null());
@@ -438,8 +443,8 @@ unsafe fn handle_command(id: usize) {
         ID_RESTORE => {
             let win = WIN.load(Relaxed);
             SetForegroundWindow(win);
-            let text: Vec<u16> = "把系统指针恢复为 Windows 默认？\n\n当前的指针方案会被替换（文件不会删除，可以重新装回）。".encode_utf16().chain(std::iter::once(0)).collect();
-            let cap: Vec<u16> = "喵随".encode_utf16().chain(std::iter::once(0)).collect();
+            let text: Vec<u16> = i18n::restore_question().encode_utf16().chain(std::iter::once(0)).collect();
+            let cap: Vec<u16> = i18n::app().encode_utf16().chain(std::iter::once(0)).collect();
             if MessageBoxW(win, text.as_ptr(), cap.as_ptr(), MB_OKCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) == IDOK {
                 REPLACE.store(false, Relaxed);
                 ini_set("replace", 0);
@@ -453,6 +458,7 @@ unsafe fn handle_command(id: usize) {
             SIZE_PX.store(size, Relaxed);
             ini_set("size", size);
         }
+        _ if (ID_LANG0..ID_LANG0 + 3).contains(&id) => { let l = (id - ID_LANG0) as i32; i18n::set(l); ini_set("lang", l); }
         _ if (ID_COAT0..ID_COAT0+cat::COATS.len()).contains(&id) => {
             let kind = (id-ID_COAT0) as i32;
             COAT.store(kind, Relaxed);
@@ -720,7 +726,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--cursor-guard") => return pointer::guard(),
         Some("--help" | "-h") => {
-            println!("喵随 MeowFollow 0.5 · 右键托盘选猫和设置音效，Ctrl+Alt+Shift+S 显隐，Ctrl+Alt+Shift+Q 退出");
+            println!("{}", i18n::cli_help());
             return;
         }
         _ => {}
@@ -738,7 +744,8 @@ fn main() {
         SOUND.store(ini_get("sound", 1) != 0, Relaxed);
         VOLUME.store(setting("volume", &VOLUMES, 40), Relaxed);
         REPLACE.store(ini_get("replace", 1) != 0, Relaxed);
-        COAT.store(cat::coat(ini_get("coat", 0)).kind as i32, Relaxed);
+        i18n::init(ini_get("lang", 0));
+    COAT.store(cat::coat(ini_get("coat", 0)).kind as i32, Relaxed);
         let hinst = GetModuleHandleW(null());
         let win = make_window(hinst, "MeowFollow", 1, 1);
         let msgw = make_msg_window(hinst, "MeowFollowTray");
@@ -750,11 +757,11 @@ fn main() {
         let hicon = tray_icon(cat::coat(COAT.load(Relaxed)));
         let mut nid: NOTIFYICONDATAW = zeroed();
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32; nid.hWnd = msgw; nid.uID = 1; nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; nid.uCallbackMessage = WM_TRAY; nid.hIcon = hicon;
-        let tip: Vec<u16> = "喵随".encode_utf16().collect(); nid.szTip[..tip.len()].copy_from_slice(&tip);
+        let tip: Vec<u16> = i18n::app().encode_utf16().collect(); nid.szTip[..tip.len()].copy_from_slice(&tip);
         if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
             run(win, msgw, &mut nid);
         } else {
-            MessageBoxW(0, wide("托盘不可用，未替代指针。").as_ptr(), wide("喵随").as_ptr(), MB_OK | MB_ICONWARNING);
+            MessageBoxW(0, wide(i18n::warn_tray()).as_ptr(), wide(i18n::app()).as_ptr(), MB_OK | MB_ICONWARNING);
         }
         Shell_NotifyIconW(NIM_DELETE, &nid);
         UnregisterHotKey(msgw, 1); UnregisterHotKey(msgw, 2);

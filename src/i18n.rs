@@ -1,0 +1,55 @@
+//! 界面语言：默认跟随 Windows 显示语言，托盘可手动切换；选择存在 ini 的 lang 键（0 跟随系统 / 1 中文 / 2 English）。
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+
+static LANG: AtomicI32 = AtomicI32::new(0);
+static RESOLVED: AtomicI32 = AtomicI32::new(1);
+
+fn resolve() {
+    let saved = LANG.load(Relaxed);
+    let zh = if saved == 1 { true } else if saved == 2 { false } else { (unsafe { GetUserDefaultUILanguage() & 0x3FF }) == 0x04 };
+    RESOLVED.store(if zh { 1 } else { 2 }, Relaxed);
+}
+pub fn init(saved: i32) { LANG.store(saved.clamp(0, 2), Relaxed); resolve(); }
+pub fn set(saved: i32) { LANG.store(saved.clamp(0, 2), Relaxed); resolve(); }
+pub fn current() -> i32 { LANG.load(Relaxed) }
+
+fn pick(zh: &'static str, en: &'static str) -> &'static str { if RESOLVED.load(Relaxed) == 1 { zh } else { en } }
+fn pick_slice(zh: &[&'static str], en: &[&'static str], i: usize) -> &'static str {
+    let s = if RESOLVED.load(Relaxed) == 1 { zh } else { en }; s.get(i).copied().unwrap_or("-")
+}
+
+pub fn app() -> &'static str { pick("喵随", "MeowFollow") }
+pub fn toggle() -> &'static str { pick("显示小猫（Ctrl+Alt+Shift+S）", "Show cat (Ctrl+Alt+Shift+S)") }
+pub fn pointer() -> &'static str { pick("用小猫替代普通指针", "Replace pointer with the cat") }
+pub fn breeds() -> &'static str { pick("猫咪品种", "Coat") }
+const COAT_EN: [&str; 7] = ["Orange tabby", "Black", "British Shorthair", "Siamese", "Calico", "Silver shaded", "Ragdoll"];
+pub fn coat(i: usize, zh: &'static str) -> &'static str { if RESOLVED.load(Relaxed) == 1 { zh } else { COAT_EN.get(i).copied().unwrap_or("Cat") } }
+pub fn pad() -> &'static str { pick("尾巴上的鼠标挂件", "Mouse charm") }
+pub fn sound() -> &'static str { pick("互动音效", "Sounds") }
+pub fn volume() -> &'static str { pick("音效音量", "Volume") }
+pub fn size() -> &'static str { pick("大小", "Size") }
+pub fn size_name(i: usize) -> &'static str { pick_slice(&["迷你", "小", "中", "大", "特大"], &["Tiny", "Small", "Medium", "Large", "Huge"], i) }
+pub fn speed() -> &'static str { pick("跟随速度", "Follow speed") }
+pub fn speed_name(i: usize) -> &'static str { pick_slice(&["慢", "中", "快"], &["Slow", "Normal", "Fast"], i) }
+pub fn language() -> &'static str { pick("语言", "Language") }
+pub fn lang_auto() -> &'static str { pick("跟随系统", "Follow system") }
+pub fn autostart() -> &'static str { pick("开机自启", "Start with Windows") }
+pub fn restore() -> &'static str { pick("恢复 Windows 默认指针", "Restore Windows default pointers") }
+pub fn quit() -> &'static str { pick("退出（Ctrl+Alt+Shift+Q）", "Quit (Ctrl+Alt+Shift+Q)") }
+pub fn warn_hook() -> &'static str { pick("无法启动鼠标事件或动画计时器，已隐藏小猫。可从托盘重新显示。", "Could not start the mouse hook or animation timer; the cat is hidden. Show it again from the tray.") }
+pub fn warn_pointer() -> &'static str { pick("无法切换猫咪指针，已停用替代模式。可在 Windows 鼠标设置中重新应用原指针方案。", "Could not switch to the cat pointer; replacement mode is off. Re-apply your original pointer scheme in Windows mouse settings.") }
+pub fn warn_tray() -> &'static str { pick("托盘不可用，未替代指针。", "Tray unavailable; pointer not replaced.") }
+pub fn restore_question() -> &'static str { pick("把系统指针恢复为 Windows 默认？\n\n当前的指针方案会被替换（文件不会删除，可以重新装回）。", "Restore Windows default pointers?\n\nYour current pointer scheme will be replaced (files are kept, you can reinstall it).") }
+pub fn cli_help() -> &'static str { pick("喵随 MeowFollow 0.5 · 右键托盘选猫和设置音效，Ctrl+Alt+Shift+S 显隐，Ctrl+Alt+Shift+Q 退出", "MeowFollow 0.5 · right-click the tray icon for cats and settings, Ctrl+Alt+Shift+S show/hide, Ctrl+Alt+Shift+Q quit") }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn switches_both_ways() {
+        init(1); assert_eq!(app(), "喵随"); assert_eq!(size_name(4), "特大");
+        set(2); assert_eq!(app(), "MeowFollow"); assert_eq!(size_name(4), "Huge"); assert_eq!(speed_name(0), "Slow");
+        set(1); assert_eq!(speed_name(0), "慢");
+    }
+}
