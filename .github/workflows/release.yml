@@ -1,6 +1,8 @@
 name: Release
 
-# 推送 v* 标签即可发版：先建草稿 Release，三个平台并行编译打包上传，最后发布（不等 macOS runner：GitHub 夜间常因容量排队/取消，mac 资产稍后用 workflow_dispatch 只重跑 macOS 追加到同一 tag）。macOS 用 macos-13（x86_64 runner）：arm64 runner 夜间常因容量被取消；universal 二进制在 x86_64 上交叉编译 aarch64 不受影响。
+# 推送 v* 标签即可发版：先建草稿 Release，三个平台并行编译上传，Windows+Linux 就绪即发布；
+# macOS 用 macos-13（x86_64）runner，GitHub 夜间常因容量排队/取消，不等它——跑完后自动追加到同一 Release。
+# 手动 workflow_dispatch 只重跑 macOS 并上传到指定 tag。
 on:
   push:
     tags: ["v*"]
@@ -12,51 +14,78 @@ on:
         default: v0.6.0
 permissions:
   contents: write
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 jobs:
   draft:
     runs-on: ubuntu-latest
     steps:
-      - name: Create draft release
+      - name: Ensure release exists
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "喵随 $tag" --generate-notes --draft
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "喵随 $TAG" --generate-notes --draft
 
-  build:
+  build-windows:
     needs: draft
-    strategy:
-      fail-fast: false
-      # 推 tag 跑三平台；手动触发只重跑 macOS。job 级 if 不能用 matrix 上下文，所以在矩阵表达式里分流。
-      matrix: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '{"include":[{"os":"macos-13","platform":"macos-universal"}]}' || '{"include":[{"os":"windows-latest","platform":"win-x64"},{"os":"macos-13","platform":"macos-universal"},{"os":"ubuntu-22.04","platform":"linux-x64"}]}')}}
-    runs-on: ${{ matrix.os }}
+    if: github.event_name == 'push'
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.os == 'macos-13' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-      - if: matrix.os == 'ubuntu-22.04'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
       - name: Build and package
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          cargo build --release --locked
+          mkdir -p dist && cp target/release/swallow-follow.exe dist/MeowFollow.exe && cp README.md README.en.md LICENSE dist/
+          powershell -NoProfile -Command "Compress-Archive -Path dist\* -DestinationPath MeowFollow-$TAG-win-x64.zip -Force"   # runner 的 bash 没有 zip
+          powershell -NoProfile -Command "Compress-Archive -Path cursors\* -DestinationPath Xiaoyugan-cursors-$TAG.zip -Force"
+      - name: Upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "MeowFollow-$TAG-win-x64.zip" "Xiaoyugan-cursors-$TAG.zip" --clobber --repo "$GITHUB_REPOSITORY"
+
+  build-linux:
+    needs: draft
+    if: github.event_name == 'push'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+      - name: Build and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+          mkdir -p dist && cp target/release/swallow-follow dist/MeowFollow && cp README.md README.en.md LICENSE dist/
+          tar -czf "MeowFollow-$TAG-linux-x64.tar.gz" -C dist .
+      - name: Upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "MeowFollow-$TAG-linux-x64.tar.gz" --clobber --repo "$GITHUB_REPOSITORY"
+
+  build-macos:
+    needs: draft
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin   # 在 x86_64 runner 上交叉编译 aarch64，再 lipo 成 universal
+      - name: Build and package
+        shell: bash
+        run: |
+          set -euo pipefail
           ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          case "${{ matrix.os }}" in
-            windows-*)
-              cargo build --release --locked
-              mkdir -p dist && cp target/release/swallow-follow.exe dist/MeowFollow.exe && cp README.md README.en.md LICENSE dist/
-              powershell -NoProfile -Command "Compress-Archive -Path dist\* -DestinationPath MeowFollow-$tag-win-x64.zip -Force"   # Windows runner 的 bash 没有 zip
-              powershell -NoProfile -Command "Compress-Archive -Path cursors\* -DestinationPath Xiaoyugan-cursors-$tag.zip -Force"
-              ;;
-            macos-*)
-              cargo build --release --locked --target aarch64-apple-darwin
-              cargo build --release --locked --target x86_64-apple-darwin
-              mkdir -p MeowFollow.app/Contents/MacOS
-              lipo -create -output MeowFollow.app/Contents/MacOS/MeowFollow target/aarch64-apple-darwin/release/swallow-follow target/x86_64-apple-darwin/release/swallow-follow
-              cat > MeowFollow.app/Contents/Info.plist <<'PLIST'
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p MeowFollow.app/Contents/MacOS
+          lipo -create -output MeowFollow.app/Contents/MacOS/MeowFollow target/aarch64-apple-darwin/release/swallow-follow target/x86_64-apple-darwin/release/swallow-follow
+          cat > MeowFollow.app/Contents/Info.plist <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -77,31 +106,19 @@ jobs:
           </dict>
           </plist>
           PLIST
-              sed -i '' "s/VERSION/$ver/g" MeowFollow.app/Contents/Info.plist
-              # ad-hoc 签名：登录项需要稳定的代码身份；Gatekeeper 仍会拦，用户需右键「打开」。
-              codesign --force --sign - MeowFollow.app
-              ditto -c -k --keepParent MeowFollow.app "MeowFollow-$tag-macos-universal.zip"
-              ;;
-            ubuntu-*)
-              cargo build --release --locked
-              mkdir -p dist && cp target/release/swallow-follow dist/MeowFollow && cp README.md README.en.md LICENSE dist/
-              tar -czf "MeowFollow-$tag-linux-x64.tar.gz" -C dist .
-              ;;
-          esac
-          ls -la MeowFollow-$tag-* Xiaoyugan-cursors-$tag.zip 2>/dev/null || true
-      - name: Upload assets
+          sed -i '' "s/VERSION/$ver/g" MeowFollow.app/Contents/Info.plist
+          # ad-hoc 签名：登录项需要稳定的代码身份；Gatekeeper 仍会拦，用户需右键「打开」。
+          codesign --force --sign - MeowFollow.app
+          ditto -c -k --keepParent MeowFollow.app "MeowFollow-$TAG-macos-universal.zip"
+      - name: Upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-          assets=("MeowFollow-$tag-${{ matrix.platform }}.*")
-          if [ "${{ matrix.platform }}" = win-x64 ]; then assets+=("Xiaoyugan-cursors-$tag.zip"); fi
-          gh release upload "$tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" "MeowFollow-$TAG-macos-universal.zip" --clobber --repo "$GITHUB_REPOSITORY"
 
   publish:
-    needs: build
-    if: always()
+    needs: [build-windows, build-linux]
+    if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Publish release
@@ -109,5 +126,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-          gh release edit "$tag" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name'
+          gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
