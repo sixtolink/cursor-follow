@@ -132,7 +132,9 @@ impl Head {
                 for (row, r) in profile[8..16].iter_mut().zip([33., 33.5, 33.4, 32.8, 32.4, 31., 28.5, 24.]) { row.1 = r; }
             }
             3 => { profile[11].1 = 31.; profile[12].1 = 30.4; profile[13].1 = 28.8; }
-            6 => { profile[9].1 = 34.; profile[11].1 = 34.5; profile[13].1 = 33.; profile[14].1 = 29.; profile[15].1 = 24.5; }
+            6 => {
+                for (row, w) in profile[8..17].iter_mut().zip([32.,33.,33.,32.,32.,31.,29.,24.,18.]) { row.1 = w; }
+            }
             _ => {}
         }
         Self { profile, angle }
@@ -174,6 +176,16 @@ impl Head {
         for (i, &(y, w)) in self.profile.iter().enumerate() {
             shape[i] = p.point((-w, y));
             shape[last - i] = p.point((w, y));
+        }
+        if coat.kind == 6 {
+            // 在头部坐标系内顺着颊骨向外垂，远侧的毛束随视角缩短。
+            for side in [-1., 1.] {
+                let spread = 0.93 - 0.06 * side * self.angle.sin();
+                let mut tuft = p.local(23.*side, 0., side*spread, 1., 0.);
+                tuft.poly(coat.fur, [(0.,-6.),(7.,-7.),(11.,1.),(15.,7.),(10.,7.),
+                    (14.,14.),(9.,13.),(11.,19.),(4.,18.),(3.,23.),(-8.,24.)]);
+                tuft.poly(coat.light, [(3.,1.),(10.,5.),(6.,5.),(10.,10.),(1.,8.)]);
+            }
         }
         rounded(p.c, &shape, coat.fur);
         // 柔和顶光、下颌暗面。
@@ -229,6 +241,15 @@ impl Head {
                 let (top, w) = match coat.kind { 6 => (-16., 0.28), 5 => (-7., 0.19), _ => (-4., 0.14) };
                 self.blaze(p, coat.bib, &[(top,0.), (3., w), (6.,w+0.06), (8.,0.39), (9.,0.64), (10.,0.91), (12.,1.16), (15.,1.23), (18.,1.25), (21.,1.28), (23.,1.28), (24.5,1.27), (25.5,1.25), (26.,1.2)]);
             }
+        }
+        if coat.kind == 6 {
+            // 下颌融入围脖，不横切一道生硬的黑线。
+            for side in [-1., 1.] {
+                let mut tuft = p.local(0.,0.,side,1.,0.);
+                tuft.poly(coat.light, [(15.,18.),(26.,15.),(31.,21.),(22.,20.),
+                    (24.,25.),(14.,23.),(10.,27.),(5.,23.)]);
+            }
+            return;
         }
         // 身体与头同色时也保留下颌接缝。
         p.line(mix(coat.ink, coat.fur, 0.45), 1.15, [(-23.,20.5), (-17.,23.), (-12.,24.5), (-7.,25.5), (0.,26.), (7.,25.5), (12.,24.5), (17.,23.), (23.,20.5)]);

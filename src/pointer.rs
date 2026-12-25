@@ -23,6 +23,9 @@ pub struct Follow {
     bound_ready: bool,
     calm_ms: f32,
     orbit: f32,
+    lap: f32,
+    last_arc: i64,
+    pleased: Option<i64>,
     pub looking: bool,
 }
 
@@ -39,6 +42,11 @@ impl Follow {
     }
 
     pub fn circling(&self) -> bool { self.orbit.abs() > 1.15 }
+
+    pub fn delight(&self, now: i64) -> Option<f32> {
+        let age = now.saturating_sub(self.pleased?);
+        (0..650).contains(&age).then_some(age as f32/650.)
+    }
 
     pub fn center(&self) -> (f32, f32) { self.pos }
 
@@ -86,18 +94,18 @@ impl Follow {
         }
         // 长距离只改变目标速度，不反推位置。蓄力、腾空、落地依次加减速。
         if self.walking {
-            let flight = self.bound_phase(now).map(|p| {
-                let v = ((p-0.09)/0.78).clamp(0.,1.);
-                (v*PI).sin().max(0.)
-            });
-            let vmax = (1.88 + 1.46*flight.unwrap_or(0.))*pace*unit;
-            let lead = 0.085*unit + remaining/245. + 0.48*self.cursor_speed;
-            let braking = (remaining*0.034*pace*unit).sqrt().min(remaining/45.);
-            let launch = if flight.is_some_and(|p| p < 0.12) { 0.15 } else { 1. };
+            let phase = self.bound_phase(now);
+            let flight = phase.map_or(0., |p| (((p-0.09)/0.78).clamp(0.,1.)*PI).sin().max(0.));
+            // 远处提速，最后一段连续收速；落地时不重复蓄力。
+            let far = ((remaining-70.*unit)/(350.*unit)).clamp(0.,1.);
+            let vmax = (1.88 + 1.12*far + 0.58*flight)*pace*unit;
+            let lead = 0.10*unit + remaining/146. + 0.48*self.cursor_speed;
+            let braking = (remaining*0.042*pace*unit).sqrt().min(remaining/42.);
+            let launch = if phase.is_some_and(|p| p < 0.09) { 0.18 } else { 1. };
             let target = vmax.min(lead).min(braking) * launch;
             let (vx,vy) = self.velocity;
             let (ax,ay) = (ux*target-vx, uy*target-vy);
-            let accel = if flight.is_some() { 0.028 } else { 0.014 };
+            let accel = if phase.is_some() { 0.035 } else { 0.014 + 0.007*far };
             let amount = (accel * dt * pace * unit / ax.hypot(ay).max(0.001)).min(1.);
             let (mut vx,mut vy) = (vx+ax*amount, vy+ay*amount);
             // 不追过目标：剩余量小于一个时间步时就地收脚，不产生弹簧回摆。
@@ -109,14 +117,27 @@ impl Follow {
         } else { self.velocity = (0.,0.); }
 
         // 面向猫与热点的连线，穿过中心时保留原方向；用最短弧转向而非突然镜像。
+        if self.walking || dist < 0.18*w { self.lap = 0.; self.pleased = None; }
         let (vx, vy) = (self.pos.0 - x, self.pos.1 - y);
         if vx.hypot(vy) > 0.09 * w {
             let target = vy.atan2(vx);
             let d = angle_delta(self.aim, target);
             if d.abs() > 0.025 {
                 // 平滑绕行累计转角；来回甩动的半周折返不应被当作绕行。
-                if d.abs() < 1.35 && dist < 1.5*w { self.orbit += d; }
-                else { self.orbit = 0.; }
+                if d.abs() < 1.35 && dist < 1.5*w {
+                    self.orbit += d;
+                    if !self.walking && dist >= 0.18*w {
+                        if now.saturating_sub(self.last_arc)>250 { self.lap = 0.; }
+                        self.last_arc = now;
+                        self.lap += d;
+                        if self.lap.abs() >= TAU-0.08 {
+                            if self.pleased.is_none_or(|t| now.saturating_sub(t)>1300) {
+                                self.pleased = Some(now);
+                            }
+                            self.lap = 0.;
+                        }
+                    }
+                } else { self.orbit = 0.; self.lap = 0.; }
                 self.aim = target;
             }
         }
@@ -388,12 +409,27 @@ mod tests {
             assert_eq!(f.center(), (cx,cy));
             assert!(f.bound_phase(i*16).is_none());
             if i>15 { assert!(f.circling()); }
+            if i<38 { assert!(f.delight(i*16).is_none()); }
         }
+
+        assert!(f.delight(80*16).is_some());
         let mut flights=0;
         for i in 81..=180 {
             f.update((1800+i as i32*8,400),screen,96,1,i*16);
             if f.bound_phase(i*16)==Some(0.) { flights+=1; }
         }
         assert_eq!(flights,1);
+        assert_eq!(f.delight(180*16),None);
+    }
+
+    #[test]
+    fn default_pace_closes_two_thousand_pixels_in_under_1300ms() {
+        for size in [64,96,128] {
+            let mut f=Follow::default();
+            let bounds=(0,0,3840,2160);
+            f.update((2200,400),bounds,size,1,0);
+            for i in 1..=81 { f.update((200,400),bounds,size,1,i*16); }
+            assert!(!f.walking, "size={size}, remaining={}",f.center().0-200.);
+        }
     }
 }

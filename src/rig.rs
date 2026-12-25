@@ -12,6 +12,7 @@ pub struct Joint {
 pub struct Leg {
     pub root: Joint,
     pub knee: Joint,
+    pub hock: Joint, // 前腕或后跗，随伸展收直
     pub foot: Joint,
     pub pad: f32,
 }
@@ -32,6 +33,8 @@ pub struct Skeleton {
     pub sit: f32,
     pub down: f32,
     pub roll: f32,
+    pub greeting: Option<f32>,
+    pub rise: f32, // 跳扑的额外离地高度，作用于窗口而不是挤压画布。
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -45,6 +48,17 @@ fn smooth(x: f32) -> f32 {
 
 fn pulse(t: f32, start: f32, peak: f32, end: f32) -> f32 {
     smooth((t - start) / (peak - start)) * smooth((end - t) / (end - peak))
+}
+
+impl Skeleton {
+    // 在原有转身姿势上叠加表情，不重置换脚、尾摆或头部追踪。
+    pub fn greet(&mut self, phase: f32) {
+        self.greeting = Some(phase);
+        let joy = pulse(phase,0.,0.35,1.);
+        self.tilt += 0.16*joy*self.head_yaw.cos();
+        self.ears = [0.2*joy, -0.2*joy];
+        self.mouth = 0.55*joy;
+    }
 }
 
 // 局部 x 沿脊柱向后，y 向下，z 指向猫自身左侧。
@@ -75,6 +89,7 @@ struct Pose {
     sit: f32,
     down: f32,
     roll: f32,
+    rise: f32,
     tuck: f32,
     wag: f32,
     tail_lag: f32,
@@ -98,6 +113,7 @@ impl Pose {
             sit: lerp(self.sit, b.sit),
             down: lerp(self.down, b.down),
             roll: lerp(self.roll, b.roll),
+            rise: lerp(self.rise, b.rise),
             tuck: lerp(self.tuck, b.tuck),
             wag: lerp(self.wag, b.wag),
             tail_lag: lerp(self.tail_lag, b.tail_lag),
@@ -120,22 +136,24 @@ impl Pose {
             let fore = i < 2;
             let side = if i % 2 == 0 { 1. } else { -1. };
             let base = if fore { chest } else { hip };
-            let root = base.offset(if fore { 0. } else { -2. }, 4., 11. * side);
+            let root = base.offset(if fore { 0. } else { -2. }, 3., 10. * side);
             let d = self.feet[i];
             let foot = base.offset(d.x, d.y, d.z);
-            // 前肘向后、后膝向前，足端越远膝越直，蹲坐时向两侧打开。
-            let length = (root.x - foot.x).hypot(root.y - foot.y).hypot(root.z - foot.z);
-            let bend = (15. * 15. - 0.25 * length * length).max(4.).sqrt().min(10.);
-            let knee = root.blend(foot, 0.5).offset(
-                if fore { bend } else { -bend }, 0., side * bend * 0.35,
-            );
-            Leg { root: project(root), knee: project(knee), foot: project(foot), pad: self.pads[i] }
+            // 前肘向后，腕部收向爪垫；后腿折成膝向前、跗关节向后的 Z 形。
+            // 迈步、抬爪或起跳时由足端距离控制折叠量，不把脚牵离落点。
+            let reach = (root.x-foot.x).hypot(root.y-foot.y).hypot(root.z-foot.z);
+            let bend = 1. - smooth((reach-15.)/24.);
+            let knee = root.blend(foot, 0.42).offset(
+                if fore { 5.*bend } else { -11.*bend }, -2.*bend, 0.);
+            let hock = root.blend(foot, 0.81).offset(
+                if fore { 1.5*bend } else { 6.*bend }, -1.6*bend, 0.);
+            Leg { root: project(root), knee: project(knee), hock: project(hock), foot: project(foot), pad: self.pads[i] }
         });
         Skeleton {
             pelvis: project(hip), chest: project(chest), head: project(head), legs,
             tail: self.tail().map(project), yaw: self.yaw, head_yaw: self.yaw + self.look,
             tilt: self.tilt, ears: self.ears, blink: self.blink, mouth: self.mouth,
-            sit: self.sit, down: self.down, roll: self.roll,
+            sit: self.sit, down: self.down, roll: self.roll, rise: self.rise, greeting: None,
         }
     }
 
@@ -144,7 +162,7 @@ impl Pose {
         let mut chain = [joint; 9];
         // 节间相对弯角与摆动波沿链累积；卧下时由向上翘变成向侧面环抱。
         let mut pitch = 0.12 - 0.36 * self.down + 0.22 * self.tuck;
-        let mut twist = -0.25 * self.yaw.sin() + self.tail_lag;
+        let mut twist = -0.54 * self.yaw.sin() + self.tail_lag;
         for (i, end) in chain[1..].iter_mut().enumerate() {
             pitch += 0.038 * (self.wag - i as f32 * 0.43).sin();
             twist += 0.075 * (self.wag - i as f32 * 0.62).cos();
@@ -225,13 +243,18 @@ impl Pose {
                 breath -= 4.;
             }
             14 => {
-                // 400 ms 失衡，800 ms 落地，与行为层的两个音效对齐。
-                p.yaw += TAU * smooth(u * 1.5);
-                p.down = smooth(3. * u - 1.);
-                spin = 1. - p.down;
-                p.tilt = 0.15 * (4. * a).sin() - 0.13 * p.down;
+                // 保持前 800 ms 的失衡、落地与音效同步，后段晃头，最后收稳。
+                let fall = (u*3.).min(1.);
+                let dizzy = (u*3.-1.).max(0.)*0.5;
+                let sway = (dizzy*TAU*3.).sin() * (1.-dizzy);
+                p.yaw += TAU * smooth(fall);
+                p.down = smooth(2.*fall-1.) * (1.-smooth((u-0.88)/0.12));
+                spin = 1. - smooth(2.*fall-1.);
+                p.tilt = 0.15*(2.*TAU*fall).sin() - 0.10*p.down + 0.17*sway;
+                p.look = 0.19*sway;
+                p.ears = [0.15*sway, -0.15*sway];
                 p.blink = 0.85;
-                lift = 6. * pulse(u, 0., 0.33, 0.66) + 3. * pulse(u, 0.67, 0.73, 0.81);
+                lift = 6.*pulse(fall,0.,0.5,1.) + 3.*pulse(u,0.34,0.38,0.43);
             }
             15 => {
                 p.yaw += TAU * smooth(u);
@@ -265,8 +288,9 @@ impl Pose {
                 let crouch = pulse(u, 0., 0.1, 0.21) + pulse(u, 0.74, 0.86, 1.);
                 lift = 18. * bound - 8. * crouch;
                 leap = bound;
-                p.tilt = -0.065 * yaw.cos() * bound;
-                p.ears = [0.24 * bound; 2];
+                p.rise = 22.*bound;
+                p.tilt = -0.12 * yaw.cos() * bound;
+                p.ears = [0.33 * bound; 2];
                 p.blink = 0.5 * crouch;
             }
             _ => {}
@@ -286,9 +310,9 @@ impl Pose {
             let height = if fore { chest_y } else { hip_y };
             // 站立时脚掌锁在地面，躯干呼吸不带动爪。前后脚略错开，避免侧视重叠。
             let mut d = Joint {
-                x: if fore { -5. } else { 1. } + side * 3. * (1. - sit),
-                y: 108. - height,
-                z: side * (13. - 2. * sit),
+                x: if fore { -3. - 2.*sit } else { -4. - 3.*sit } + side * 2.5 * (1. - sit),
+                y: 108. - height - if fore { 0. } else { 4.*sit + 2.*down },
+                z: side * if fore { 8.6 - 0.5*sit } else { 9.4 + sit },
             };
             let mut pad = 0.;
             let step = a + if side < 0. { PI } else { 0. };
@@ -299,15 +323,15 @@ impl Pose {
                 d.y -= 8. * stride.sin().max(0.).powi(2);
             } else if state == 1 {
                 // 奔跑在伸展时腾空，前后腿成对收拢，左右落脚略有先后。
-                let stride = a + side * 0.38;
-                d.x += if fore { -13. } else { 13. } * stride.cos();
+                let stride = a + side * 0.47;
+                d.x += if fore { -16. } else { 15. } * stride.cos();
                 d.y -= lift + 6. * (step.sin() + 0.3).max(0.);
-                pad = smooth((lift - 3.) / 6.) * 0.6;
+                pad = smooth((lift - 4.) / 5.) * 0.36;
             }
             d.y -= spin * 8. * (step * 3.).sin().max(0.);
             d.y -= leap * (27. + side * 3.) + 5. * bound;
-            d.x += if fore { -19. } else { 19. } * bound;
-            d.x += if fore { -20. * stretch - 14. * down - 23. * reach } else { 9. * reach };
+            d.x += if fore { -26. } else { 25. } * bound;
+            d.x += if fore { -22. * stretch - 14. * down - 25. * reach } else { 9. * reach };
             if fore {
                 pad += reach;
                 // 坐姿局部坐标下的两个击打目标，换算到屏幕约为 x=22、83。
@@ -508,6 +532,7 @@ mod tests {
         for yaw in [0., 0.71, PI, 4.73] {
             let at = |u| pose(20, u, yaw);
             assert!(at(0.1).chest.y > at(0.).chest.y + 5.);
+            assert!(at(0.47).rise > 20. && at(1.).rise == 0.);
             assert!(at(0.47).head.y < 42. && at(0.47).legs.iter().all(|l| l.foot.y < 82.));
             assert!(distance(at(0.47).legs[0].foot, at(0.47).legs[2].foot) > 65.);
             assert!(at(0.86).chest.y > at(1.).chest.y + 4.);
@@ -580,7 +605,7 @@ mod tests {
         inside(s.chest, 21.);
         inside(s.pelvis, 21.);
         for leg in s.legs {
-            for p in [leg.root, leg.knee, leg.foot] { inside(p, 9.); }
+            for p in [leg.root, leg.knee, leg.hock, leg.foot] { inside(p, 9.); }
             assert!((0.0..=1.).contains(&leg.pad));
         }
         for p in s.tail { inside(p, 8.); }
@@ -617,5 +642,31 @@ mod tests {
                 assert!(distance(actual.head, goal.head) < 0.001);
             }
         }
+    }
+
+    #[test]
+    fn paws_land_under_shoulders_and_seated_hocks_fold_under_hips() {
+        let front = pose(8, 0., -PI/2.);
+        let span = |i:usize| (front.legs[i].foot.x-front.legs[i+1].foot.x).abs();
+        assert!((13.0..=18.).contains(&span(0)));
+        assert!(span(2) < 22.);
+        let sitting = pose(0,0.,0.);
+        for i in 2..4 { assert!(sitting.legs[i].foot.y < sitting.legs[0].foot.y-2.); }
+        let leap = pose(20,0.47,0.);
+        assert!(distance(leap.legs[0].foot,leap.legs[2].foot)>78.);
+    }
+
+    #[test]
+    fn greeting_keeps_turning_feet_and_ends_without_a_snap() {
+        let mut s = pose(8,0.2,0.01);
+        let start = s;
+        s.greet(0.35);
+        assert!(s.mouth>0.5 && s.tilt>0.1);
+        assert_eq!(s.legs[0].foot.x, start.legs[0].foot.x);
+        assert_eq!(s.tail[8].z, start.tail[8].z);
+        let mut end = start;
+        end.greet(1.);
+        assert_eq!(end.tilt, start.tilt);
+        assert_eq!(end.mouth, start.mouth);
     }
 }

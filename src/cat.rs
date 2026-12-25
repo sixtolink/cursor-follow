@@ -39,34 +39,84 @@ fn xy(p: Joint) -> Point { (p.x, p.y) }
 fn mix(a: Point, b: Point, t: f32) -> Point { (a.0 + (b.0-a.0)*t, a.1 + (b.1-a.1)*t) }
 fn disk(c: &mut Canvas, p: Point, r: f32, color: u32) { c.ellipse(p.0, p.1, r, r, color); }
 
+// 用胸、胯、头的近侧曲面判断遮挡。同一节尾巴可以只露出一部分。
+pub fn occluded(s: &Skeleton, x: f32, y: f32, z: f32) -> bool {
+    let covers = |p: Joint, rx: f32, ry: f32, rz: f32| {
+        let dx = (x-p.x)/rx;
+        let dy = (y-p.y)/ry;
+        let dz = (z-p.z).max(0.)/rz;
+        dx*dx + dy*dy + dz*dz < 1.
+    };
+    // 头的轮廓在正投影中较扁；远侧尾尖不能穿过脸、眼睛和耳朵。
+    covers(s.head, 36., 33., 25.) || covers(s.chest, 24., 24., 20.)
+        || covers(s.pelvis, 25., 24., 21.)
+}
+
 fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
-    let points = s.tail.map(xy);
-    let base = match k.kind { 3 | 4 | 6 => k.stripe, _ => k.shade };
-    let width = match k.kind { 2 | 5 => 12., 6 => 14., _ => 10.5 };
-    c.line(&points, width, base);
-    if matches!(k.kind, 0 | 5) {
-        for i in [1, 3, 5] {
-            let mid = mix(points[i], points[i+1], 0.35);
-            disk(c, mid, width*0.50, k.stripe);
-        }
-    }
-    if matches!(k.kind, 0 | 4 | 5) {
-        c.line(&[mix(points[7], points[8], 0.55), points[8]], width, k.bib);
+    let mut order = [0,1,2,3,4,5,6,7];
+    let depth = |i: usize| s.tail[i].z + s.tail[i+1].z;
+    order.sort_by(|&i,&j| depth(i).total_cmp(&depth(j)));
+    let width = match k.kind { 2 | 5 => 6., _ => 5.25 };
+    let radius = |i: usize| if k.kind == 6 {
+        [4.8,6.3,8.7,10.,10.4,10.,9.5,8.4,6.1][i]
+    } else { width };
+    for i in order {
+        let (a,b) = (s.tail[i], s.tail[i+1]);
+        let (dx,dy) = (b.x-a.x, b.y-a.y);
+        let len2 = (dx*dx + dy*dy).max(0.001);
+        let (r0,r1) = (radius(i), radius(i+1));
+        let length = len2.sqrt();
+        let r = f32::max(r0,r1);
+        let min = (a.x.min(b.x)-r, a.y.min(b.y)-r);
+        let max = (a.x.max(b.x)+r, a.y.max(b.y)+r);
+        c.shade(min, max, |x,y,covered| {
+            let t = ((x-a.x)*dx + (y-a.y)*dy)/len2;
+            // 相邻段只在外弯补圆角，避免每个圆头都盖住下一节的毛色。
+            if t > 1. && i < 7 {
+                let q = s.tail[i+2];
+                if (x-b.x)*(q.x-b.x)+(y-b.y)*(q.y-b.y) > 0. { return None; }
+            }
+            if t < 0. && i > 0 {
+                let q = s.tail[i-1];
+                if (x-a.x)*(q.x-a.x)+(y-a.y)*(q.y-a.y) > 0. { return None; }
+            }
+            let t = t.clamp(0.,1.);
+            let (u,v) = (x-a.x-dx*t, y-a.y-dy*t);
+            let along = i as f32 + t;
+            let r = r0 + (r1-r0)*t;
+            let dz2 = r*r - u*u - v*v;
+            if dz2 < 0. { return None; }
+            if covered && occluded(s,x,y,a.z+(b.z-a.z)*t+dz2.sqrt()) { return None; }
+            let color = match k.kind {
+                0 | 4 | 5 if along > 7.25 => k.bib,
+                0 | 5 if (1.1..6.).contains(&along) && along % 2. > 1. => k.stripe,
+                6 if (3.1..7.7).contains(&along) && length > 1.
+                    && ((dx*v-dy*u)/length - 0.49*r).abs() < 1.9 => 0xa88c89,
+                3 | 4 | 6 => k.stripe,
+                _ => k.shade,
+            };
+            Some(color)
+        });
     }
 }
 
-fn leg(c: &mut Canvas, b: &Leg, k: &Coat, far: bool) {
-    let (root, knee, foot) = (xy(b.root), xy(b.knee), xy(b.foot));
-    let width = match k.kind { 2 | 6 => 14.5, 3 => 11., _ => 13. };
+fn leg(c: &mut Canvas, b: &Leg, k: &Coat, far: bool, fore: bool) {
+    let (root, knee, ankle, foot) = (xy(b.root), xy(b.knee), xy(b.hock), xy(b.foot));
+    let width = match k.kind { 2 | 6 => 13., 3 => 10.5, _ => 12. };
     let fur = if far && k.kind != 4 { k.shade } else { k.fur };
-    c.line(&[root, knee, foot], width, fur);
+    // 后腿根包成圆胯，向腕跗收细。爪垫只在真正抬掌时朝外。
+    if !fore {
+        c.line(&[root,mix(root,knee,0.58)], width*1.82, fur);
+    }
+    c.line(&[root,knee], if fore {width*1.13} else {width*1.32},fur);
+    c.line(&[knee,ankle,foot], width*0.84,fur);
     let toes = match k.kind { 1 | 2 => fur, 3 => k.stripe, _ => k.bib };
     if matches!(k.kind, 3 | 6) {
-        c.line(&[mix(knee, foot, 0.36), foot], width - 0.2, k.stripe);
+        c.line(&[mix(knee,ankle,0.48),ankle,foot], width*0.85,k.stripe);
     }
-    let r = width * 0.5 + 1.;
+    let r = width * 0.5 + 1.2;
     if b.pad < 0.2 {
-        c.ellipse(foot.0, foot.1, r, r*0.86, toes);
+        c.ellipse(foot.0, foot.1, r*1.06, r*0.82, toes);
     } else {
         disk(c, foot, r+0.5, toes);
         c.ellipse(foot.0, foot.1+1.8, 3.9*b.pad, 2.9*b.pad, 0xe97484);
@@ -104,9 +154,13 @@ fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     if front > 0.02 {
         disk(c, offset(belly, 0., 5.), (12.+4.*s.sit)*front, k.bib);
         if k.kind == 6 {
-            for u in -2..=2 {
-                disk(c, offset(chest, u as f32*6., 9.-(u as f32).abs()*2.), 6.5*front, k.bib);
-            }
+            // 顺肩部向两侧展开，再在胸口收成柔软的尖。
+            let center = mix(chest,xy(s.head),0.14);
+            let length = (1.-0.45*s.down)*front;
+            let collar = [(-21.,-7.),(-18.,3.),(-22.,9.),(-15.,8.),(-15.,15.),
+                (-9.,13.),(-6.,20.),(0.,17.),(5.,21.),(10.,13.),(15.,15.),
+                (15.,8.),(21.,9.),(18.,2.),(20.,-7.)];
+            c.polygon(&collar.map(|(x,y)| offset(center,x*front,y*length)), k.bib);
         }
         let neck = offset(mix(chest, xy(s.head), 0.35), 0., 8.-3.*s.down);
         disk(c, neck, 4.3*front, k.ink);
@@ -144,9 +198,9 @@ fn effects(c: &mut Canvas, s: &Skeleton, state: u8, phase: f32, k: &Coat) {
             }
             c.polygon(&pts, 0xf67b88);
         }
-        14 if phase >= 0.66 => {
+        14 if (1./3.0..0.96).contains(&phase) => {
             for i in 0..3 {
-                let a = t*2.+TAU*i as f32/3.;
+                let a = t*4.+TAU*i as f32/3.;
                 let (u,v) = (x.clamp(30.,98.)+23.*a.sin(), (y-33.).max(16.)+8.*a.cos());
                 c.polygon(&[(u,v-5.),(u+1.6,v-1.),(u+4.,v),(u+1.6,v+1.),
                             (u,v+5.),(u-1.6,v+1.),(u-4.,v),(u-1.6,v-1.)], 0xffc247);
@@ -164,34 +218,77 @@ fn effects(c: &mut Canvas, s: &Skeleton, state: u8, phase: f32, k: &Coat) {
     }
 }
 
-/// 远腿/尾 → 身体 → 近腿/头。耳朵和胡须在面部自己的局部平面内作投影。
+/// 远腿 → 身体 → 近腿/头 → 按曲面深度裁切尾链 → 举起的爪。
 pub fn draw<'a>(c: &'a mut Canvas, s: &Skeleton, state: u8, phase: f32, k: &Coat) -> &'a [u8] {
     c.clear();
     let mut order = [0, 1, 2, 3];
     let depth = |i: usize| {
         let b = s.legs[i];
-        (b.root.z + b.knee.z + b.foot.z) / 3.
+        (b.root.z + b.knee.z + b.hock.z + b.foot.z) / 4.
     };
     order.sort_by(|&i, &j| depth(i).total_cmp(&depth(j)));
     let face = |c: &mut Canvas| face::draw(c, xy(s.head), s.head_yaw, s.tilt + s.roll,
         s.ears, s.blink, s.mouth, state, k);
     let mid = (s.chest.z + s.pelvis.z)*0.5;
     let back_view = s.head.z < mid-8.;
-    let tail_front = s.tail[4].z > mid+4.;
-    if !tail_front { tail(c, s, k); }
+    // 坐卧时后跗和脚掌藏在臀毛下面，不在侧腹上留下孤立的白圆点。
+    let tucked = |i| i >= 2 && (s.sit > 0.6 || s.down > 0.6);
     if back_view { face(c); }
     for i in order {
-        if depth(i) < mid && s.legs[i].pad < 0.15 { leg(c, &s.legs[i], k, true); }
+        if (depth(i) < mid || tucked(i)) && s.legs[i].pad < 0.15 { leg(c, &s.legs[i], k, true, i<2); }
     }
     torso(c, s, k);
     for i in order {
-        if depth(i) >= mid && s.legs[i].pad < 0.15 { leg(c, &s.legs[i], k, false); }
+        if depth(i) >= mid && !tucked(i) && s.legs[i].pad < 0.15 { leg(c, &s.legs[i], k, false, i<2); }
     }
     if !back_view { face(c); }
-    if tail_front { tail(c, s, k); }
+    tail(c, s, k);
     for i in order {
-        if s.legs[i].pad >= 0.15 { leg(c, &s.legs[i], k, false); }
+        if s.legs[i].pad >= 0.15 { leg(c, &s.legs[i], k, false, i<2); }
     }
-    effects(c, s, state, phase, k);
+    if let Some(lap) = s.greeting {
+        effects(c, s, 15, lap, k);
+    } else {
+        effects(c, s, state, phase, k);
+    }
     c.finish(k.ink)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rig::Rig;
+
+    #[test]
+    fn tail_can_wrap_across_the_hip_without_painting_through_the_face() {
+        let mut s = Rig::default().sample(0,8,0.,0.);
+        let h = s.head;
+        let p = s.pelvis;
+        assert!(occluded(&s,h.x,h.y,h.z-1.));
+        assert!(occluded(&s,p.x,p.y,p.z+8.));
+        assert!(!occluded(&s,p.x,p.y,p.z+30.));
+        let mut canvas = Canvas::new(128);
+        let k = &COATS[6];
+        let index = |j: Joint| (j.y as usize*128 + j.x as usize)*4;
+        let initial = draw(&mut canvas,&s,8,0.,k).to_vec();
+        for (i,t) in s.tail.iter_mut().enumerate() {
+            let u = i as f32/8.;
+            *t = Joint { x: h.x + u*(p.x-h.x), y: h.y + u*(p.y-h.y), z: -30.+65.*u };
+        }
+        let second = draw(&mut canvas,&s,8,0.,k);
+        let (a,b) = (index(h), index(p));
+        assert_eq!(&initial[a..a+4], &second[a..a+4]);
+        assert_ne!(&initial[b..b+4], &second[b..b+4]);
+    }
+
+    #[test]
+    fn dizzy_longhair_has_clearance_at_the_outer_cheek() {
+        let mut c = Canvas::new(64);
+        for i in [93, 94, 95] {
+            let phase = ((i*13)%41) as f32/41.;
+            let s = Rig::default().sample(i*67,14,phase,0.44*i as f32);
+            let img = draw(&mut c,&s,14,phase,&COATS[6]);
+            assert!((0..64).all(|y| img[(y*64+63)*4+3] < 200));
+        }
+    }
 }

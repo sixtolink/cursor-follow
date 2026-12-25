@@ -30,6 +30,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 static MOUSE: &[u8] = include_bytes!("../sprites/mouse.bin");
 const SPR: i32 = 128;
 const WM_TRAY: u32 = WM_APP + 1;
+const WM_COAT: u32 = WM_APP + 2;
 const ID_TOGGLE: usize = 1;
 const ID_POINTER: usize = 2;
 const ID_PAD: usize = 3;
@@ -59,7 +60,8 @@ static PRESSED: AtomicU32 = AtomicU32::new(0);
 static WHEEL: AtomicI32 = AtomicI32::new(0);
 static PREVIEW: AtomicBool = AtomicBool::new(false);
 static EXE: OnceLock<std::path::PathBuf> = OnceLock::new();
-thread_local! { static POINTER: RefCell<pointer::Pointer> = RefCell::default(); }
+static EXITING: AtomicBool = AtomicBool::new(false);
+thread_local! { static DESKTOP: RefCell<Option<Desktop>> = const { RefCell::new(None) }; }
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 fn ini_path() -> Vec<u16> {
@@ -141,7 +143,7 @@ impl Layer {
 
 
 /// 矢量画布直接绘制到目标尺寸，转为 Windows 合成需要的预乘 BGRA。
-fn blit(layer: &mut Layer, frame: &[u8], tip: rig::Joint, behind: bool,
+fn blit(layer: &mut Layer, frame: &[u8], s: &rig::Skeleton,
         mouse: Option<(&[u8], f32)>, mouse_w: usize, mouse_h: usize) {
     let w = layer.size as usize;
     let margin = layer.margin as usize;
@@ -161,6 +163,7 @@ fn blit(layer: &mut Layer, frame: &[u8], tip: rig::Joint, behind: bool,
     if let Some((mf, swing)) = mouse {
         let ms = 0.36 / scale;
         let mw = mouse_w as f32 * ms; let mh = mouse_h as f32 * ms;
+        let tip = s.tail[8];
         let hx = margin as f32 + tip.x/scale;
         let hy = margin as f32 + tip.y/scale;
         let (sin, cos) = swing.to_radians().sin_cos();
@@ -189,6 +192,9 @@ fn blit(layer: &mut Layer, frame: &[u8], tip: rig::Joint, behind: bool,
                     }
                 }
                 let o = (ly as usize * stride + lx as usize) * 4;
+                if bgra[3] == 0. { continue; }
+                let behind = cat::occluded(s, (lx as f32+0.5-margin as f32)*scale,
+                                              (ly as f32+0.5-margin as f32)*scale, tip.z);
                 let uncovered = 1. - out[o+3] as f32 / 255.;
                 for c in 0..4 {
                     let dst = out[o+c] as f32;
@@ -216,20 +222,119 @@ fn make_msg_window(hinst: HINSTANCE, class: &str) -> HWND { unsafe {
     RegisterClassExW(&wc);
     CreateWindowExW(WS_EX_TOOLWINDOW, name.as_ptr(), name.as_ptr(), WS_POPUP, 0, 0, 0, 0, 0, 0, hinst, null()) } }
 
-unsafe fn update_pointer() {
-    let enabled = VISIBLE.load(Relaxed) && REPLACE.load(Relaxed);
-    let success = POINTER.with(|p| p.borrow_mut().set(enabled));
-    if !success {
-        REPLACE.store(false, Relaxed);
-        MessageBoxW(0, wide("无法切换猫咪指针，已停用替代模式。可在 Windows 鼠标设置中重新应用原指针方案。").as_ptr(),
-                    wide("喵随").as_ptr(), MB_OK | MB_ICONWARNING);
+// 只有窗口线程接触这些资源。每次显示使用独立的计时器 ID；KillTimer 不会清除已排队的 WM_TIMER。
+struct Desktop {
+    msgw: HWND,
+    hook: HHOOK,
+    timer: usize,
+    shown: bool,
+    pointer: pointer::Pointer,
+    audio: sound::Audio,
+}
+
+fn reset_input_state() {
+    BUTTONS.store(0, Relaxed);
+    PRESSED.store(0, Relaxed);
+    WHEEL.store(0, Relaxed);
+    PREVIEW.store(false, Relaxed);
+}
+
+// 第一次查询只建立基线：忽略隐藏期间的低位历史，跨显隐按住的键需松开才能再次触发。
+fn volume_pressed(down: &mut Option<bool>, keys: u16) -> bool {
+    down.replace(keys & 0x8000 != 0) == Some(false) && keys & 0x8001 != 0
+}
+
+impl Desktop {
+    unsafe fn start(&mut self) -> bool {
+        reset_input_state();
+        self.timer = self.timer.wrapping_add(1).max(1);
+        self.hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), GetModuleHandleW(null()), 0);
+        if self.hook == 0 { return false; }
+        if SetTimer(self.msgw, self.timer, 15, None) == 0 {
+            self.release(false);
+            return false;
+        }
+        // SendMessage 可能在 GetMessageW 内部调用 wndproc，不会自动返回一条队列消息。
+        if PostMessageW(self.msgw, WM_TIMER, self.timer, 0) == 0 {
+            self.stop();
+            return false;
+        }
+        true
     }
+
+    unsafe fn release(&mut self, timer_started: bool) {
+        let timer_ok = !timer_started || KillTimer(self.msgw, self.timer) != 0;
+        let hook_ok = UnhookWindowsHookEx(self.hook) != 0;
+        self.hook = 0;
+        if !timer_ok || !hook_ok {
+            // 不能确认已解绑时，禁止再次安装，交由线程退出释放系统资源。
+            EXITING.store(true, Relaxed);
+            VISIBLE.store(false, Relaxed);
+            PostQuitMessage(1);
+        }
+    }
+
+    unsafe fn stop(&mut self) {
+        self.release(true);
+        self.audio.stop();
+        reset_input_state();
+        self.shown = false;
+        ShowWindow(WIN.load(Relaxed), SW_HIDE);
+    }
+}
+
+fn current_frame(timer: usize) -> bool {
+    VISIBLE.load(Relaxed) && DESKTOP.with(|d| d.borrow().as_ref()
+        .is_some_and(|s| s.hook != 0 && s.timer == timer))
+}
+
+// ShowWindow、指针切换等可能同步重入。回调只改目标状态，最外层在每次系统调用后重新核对。
+unsafe fn sync_desktop(painted: Option<usize>) {
+    let warning = DESKTOP.with(|d| {
+        let Ok(mut slot) = d.try_borrow_mut() else { return None };
+        let Some(s) = slot.as_mut() else { return None };
+        let mut warning = None;
+        loop {
+            let visible = VISIBLE.load(Relaxed);
+            if visible && s.hook == 0 {
+                if !s.start() {
+                    VISIBLE.store(false, Relaxed);
+                    warning = Some("无法启动鼠标事件或动画计时器，已隐藏小猫。可从托盘重新显示。");
+                }
+            } else if !visible && s.hook != 0 {
+                s.stop();
+            } else if visible && !s.shown && painted == Some(s.timer) {
+                // 先绘制新位置，再显示窗口和替换指针，避免闪回上一次的画面。
+                s.shown = true;
+                ShowWindow(WIN.load(Relaxed), SW_SHOWNOACTIVATE);
+            } else {
+                let enabled = visible && s.shown && REPLACE.load(Relaxed);
+                if enabled == s.pointer.active() { break; }
+                if !s.pointer.set(enabled) {
+                    REPLACE.store(false, Relaxed);
+                    warning = Some("无法切换猫咪指针，已停用替代模式。可在 Windows 鼠标设置中重新应用原指针方案。");
+                }
+            }
+        }
+        warning
+    });
+    if EXITING.load(Relaxed) { return; }
+    if let Some(text) = warning {
+        MessageBoxW(0, wide(text).as_ptr(), wide("喵随").as_ptr(), MB_OK | MB_ICONWARNING);
+    }
+}
+
+unsafe fn quit() {
+    EXITING.store(true, Relaxed);
+    VISIBLE.store(false, Relaxed);
+    sync_desktop(None);
+    PostQuitMessage(0);
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_HOTKEY => {
-            match wp { 1 => toggle_visible(), 2 => PostQuitMessage(0), _ => {} }
+            match wp { 1 => toggle_visible(), 2 => quit(), _ => {} }
             0
         }
         WM_TRAY => {
@@ -241,19 +346,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_COMMAND => { handle_command(wp & 0xFFFF); 0 }
-        WM_CLOSE | WM_DESTROY => { PostQuitMessage(0); 0 }
-        WM_ENDSESSION if wp != 0 => {
-            POINTER.with(|p| { p.borrow_mut().set(false); });
-            PostQuitMessage(0);
-            0
-        }
+        WM_CLOSE | WM_DESTROY => { quit(); 0 }
+        WM_ENDSESSION if wp != 0 => { quit(); 0 }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 unsafe fn toggle_visible() {
-    let visible = !VISIBLE.fetch_xor(true, Relaxed);
-    update_pointer();
-    ShowWindow(WIN.load(Relaxed), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+    if EXITING.load(Relaxed) { return; }
+    VISIBLE.fetch_xor(true, Relaxed);
+    sync_desktop(None);
 }
 unsafe fn sub_item(menu: HMENU, id: usize, text: &str, checked: bool) { AppendMenuW(menu, MF_STRING | if checked { MF_CHECKED } else { 0 }, id, wide(text).as_ptr()); }
 unsafe fn show_menu(hwnd: HWND) {
@@ -324,7 +425,7 @@ unsafe fn handle_command(id: usize) {
         ID_TOGGLE => toggle_visible(),
         ID_POINTER => {
             REPLACE.fetch_xor(true, Relaxed);
-            update_pointer();
+            sync_desktop(None);
             ini_set("replace", REPLACE.load(Relaxed) as i32);
         }
         ID_SOUND => {
@@ -342,11 +443,11 @@ unsafe fn handle_command(id: usize) {
             if MessageBoxW(win, text.as_ptr(), cap.as_ptr(), MB_OKCANCEL | MB_ICONWARNING | MB_SETFOREGROUND) == IDOK {
                 REPLACE.store(false, Relaxed);
                 ini_set("replace", 0);
-                update_pointer();
+                sync_desktop(None);
                 restore_default_cursors();
             }
         }
-        ID_QUIT => PostQuitMessage(0),
+        ID_QUIT => quit(),
         _ if (ID_SIZE0..ID_SIZE0 + SIZES.len()).contains(&id) => {
             let size = SIZES[id - ID_SIZE0];
             SIZE_PX.store(size, Relaxed);
@@ -356,6 +457,7 @@ unsafe fn handle_command(id: usize) {
             let kind = (id-ID_COAT0) as i32;
             COAT.store(kind, Relaxed);
             ini_set("coat", kind);
+            PostMessageW(WIN.load(Relaxed), WM_COAT, 0, 0);
         }
         _ if (ID_VOL0..ID_VOL0 + VOLUMES.len()).contains(&id) => {
             let volume = VOLUMES[id - ID_VOL0];
@@ -370,7 +472,7 @@ unsafe fn handle_command(id: usize) {
 
 // 只缓存按钮边沿，避免短于一帧的点击丢失。不消费按键，不在回调内播放或绘制。
 unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code >= 0 && lp != 0 {
+    if code >= 0 && lp != 0 && VISIBLE.load(Relaxed) {
         let msg = wp as u32;
         let data = ((* (lp as *const MSLLHOOKSTRUCT)).mouseData >> 16) as u16;
         let bit = match msg {
@@ -470,7 +572,6 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
     let size_px = || (SIZE_PX.load(Relaxed) as f32 * dpi).round() as i32;
     let Some(mut layer) = Layer::new(size_px()) else { return };
     let mut cat_state = behavior::Behavior::new();
-    let mut audio = sound::Audio::new();
     let mut follow = pointer::Follow::default();
     let mut rig = rig::Rig::default();
     let mut canvas = canvas::Canvas::new(layer.size as usize);
@@ -482,31 +583,27 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
     let mut last_pad = None;
     let mut was_visible = false;
     let mut was_audible = false;
-    let mut key_down = false;
+    let mut key_down = None;
     let mut wheel_end = 0;
     let mut wheel_dir = 0;
     let mut pad_since = 0;
     let mut pad_id = 100;
-    let clock = Instant::now();
+    let mut clock = Instant::now();
+    let mut timer = 0;
     let mut msg: MSG = zeroed();
-    if SetTimer(msgw, 1, 15, None) == 0 { return; }
+    DESKTOP.with(|d| d.replace(Some(Desktop {
+        msgw, hook: 0, timer: 0, shown: false,
+        pointer: pointer::Pointer::default(), audio: sound::Audio::new(),
+    })));
+    sync_desktop(None);
     while GetMessageW(&mut msg, 0, 0, 0) > 0 {
-        if msg.message != WM_TIMER || msg.hwnd != msgw {
+        let tick = msg.message == WM_TIMER && msg.hwnd == msgw;
+        let refresh_tray = msg.message == WM_COAT && msg.hwnd == win;
+        if !tick && !refresh_tray {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
             continue;
         }
-        let visible = VISIBLE.load(Relaxed);
-        let audible = visible && SOUND.load(Relaxed);
-        if !audible && was_audible { audio.stop(); }
-        was_audible = audible;
-        let pressed = PRESSED.swap(0, Relaxed);
-        let wheel = WHEEL.swap(0, Relaxed);
-        let preview = PREVIEW.swap(false, Relaxed);
-        // 只查询三个音量键，既不拦截系统调音，也不读取其它键。
-        let keys = [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE]
-            .iter().fold(0u16, |mask, &key| mask | GetAsyncKeyState(key as i32) as u16);
-        let meow = preview || (keys & 0x8001 != 0 && !key_down);
         let selected = COAT.load(Relaxed);
         if selected != kind {
             kind = selected;
@@ -519,24 +616,45 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
             }
             last_paint = None;
         }
-        key_down = keys & 0x8000 != 0;
-        if !visible {
-            if was_visible {
-                cat_state = behavior::Behavior::new();
-                follow = pointer::Follow::default();
-                rig = rig::Rig::default();
-                pendant = Pendant::default();
-                last_paint = None;
-                was_visible = false;
-            }
-            continue;
+        if !tick || !current_frame(msg.wParam) { continue; }
+        if timer != msg.wParam {
+            timer = msg.wParam;
+            clock = Instant::now();
+            cat_state = behavior::Behavior::new();
+            follow = pointer::Follow::default();
+            rig = rig::Rig::default();
+            pendant = Pendant::default();
+            last_paint = None;
+            last_state = u8::MAX;
+            last_yaw = 0.;
+            last_pad = None;
+            was_visible = false;
+            was_audible = false;
+            key_down = None;
+            wheel_end = 0;
+            wheel_dir = 0;
+            pad_since = 0;
+            pad_id = 100;
         }
+        let audible = SOUND.load(Relaxed);
+        if !audible && was_audible {
+            DESKTOP.with(|d| d.borrow_mut().as_mut().unwrap().audio.stop());
+        }
+        was_audible = audible;
+        let pressed = PRESSED.swap(0, Relaxed);
+        let wheel = WHEEL.swap(0, Relaxed);
+        let preview = PREVIEW.swap(false, Relaxed);
+        // 只查询三个音量键，既不拦截系统调音，也不读取其它键。
+        let keys = [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE]
+            .iter().fold(0u16, |mask, &key| mask | GetAsyncKeyState(key as i32) as u16);
+        let meow = volume_pressed(&mut key_down, keys) || preview;
         let mut pt = POINT { x: 0, y: 0 };
         if GetCursorPos(&mut pt) == 0 { continue; }
         let t = clock.elapsed().as_millis() as i64;
         let buttons = BUTTONS.load(Relaxed);
         let size = size_px();
-        let (x, y) = follow.update((pt.x, pt.y), pointer::bounds(pt), size, SPEED.load(Relaxed), t);
+        let screen = pointer::bounds(pt);
+        let (x, y) = follow.update((pt.x, pt.y), screen, size, SPEED.load(Relaxed), t);
         let (cx, cy) = follow.center();
         let tracking = behavior::Tracking {
             cursor: (pt.x as f32 / dpi, pt.y as f32 / dpi),
@@ -547,7 +665,9 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
         };
         let pose = cat_state.tick(t, tracking, buttons, pressed, wheel, meow, pointer::busy());
         if let Some(cue) = pose.cue {
-            if audible { audio.play(cue, VOLUME.load(Relaxed) as u8); }
+            if audible && current_frame(timer) {
+                DESKTOP.with(|d| d.borrow_mut().as_mut().unwrap().audio.play(cue, VOLUME.load(Relaxed) as u8));
+            }
         }
         if size != layer.size {
             let Some(new_layer) = Layer::new(size) else { break };
@@ -555,7 +675,6 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
             canvas = canvas::Canvas::new(size as usize);
             last_paint = None;
         }
-        let pos = (x - layer.margin, y - layer.margin);
         if wheel != 0 { wheel_end = t + 350; wheel_dir = wheel; }
         let next_pad = pad_state(buttons, if t < wheel_end { wheel_dir } else { 0 });
         if next_pad != pad_id { pad_id = next_pad; pad_since = t; }
@@ -570,26 +689,30 @@ unsafe fn run(win: HWND, msgw: HWND, nid: &mut NOTIFYICONDATAW) {
         // 睡眠和静坐仅需较低刷新率；新输入、换肤、转身和过渡不等下一拍。
         if settled && pose.state == last_state && last_pad == pad_idx
             && last_paint.is_some_and(|p| t-p < 31) { continue; }
-        let s = rig.sample(t, pose.state, pose.phase, yaw);
+        let mut s = rig.sample(t, pose.state, pose.phase, yaw);
+        if pose.state == 8 {
+            if let Some(phase) = follow.delight(t) { s.greet(phase); }
+        }
+        // 额外离地高度不参与跟随反馈，否则落地时会拉回指针、改变步态。
+        let rise = (s.rise * size as f32 / SPR as f32).round() as i32;
+        let room = y.saturating_sub(screen.1).max(0);
+        let pos = (x - layer.margin, y - layer.margin - rise.min(room));
         let frame = cat::draw(&mut canvas, &s, pose.state, pose.phase, cat::coat(kind));
         let tip = s.tail[8];
         let angle = pendant.angle(t, tip.x);
-        let behind = tip.z < s.head.z;
-        blit(&mut layer, frame, tip, behind, pad_idx.map(|i| (pad.data[i], angle)), pad.w, pad.h);
+        blit(&mut layer, frame, &s, pad_idx.map(|i| (pad.data[i], angle)), pad.w, pad.h);
         if !layer.present(win, pos.0, pos.1) { break; }
         last_paint = Some(t);
         last_state = pose.state;
         last_yaw = yaw;
         last_pad = pad_idx;
-        if !was_visible {
-            ShowWindow(win, SW_SHOWNOACTIVATE);
-            update_pointer();
+        if !was_visible && current_frame(timer) {
+            sync_desktop(Some(timer));
             was_visible = true;
         }
     }
-    KillTimer(msgw, 1);
-    POINTER.with(|p| { p.borrow_mut().set(false); });
-    audio.stop();
+    quit();
+    DESKTOP.with(|d| d.take());
 }
 
 fn main() {
@@ -623,19 +746,17 @@ fn main() {
         let modifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
         RegisterHotKey(msgw, 1, modifiers, 'S' as u32);
         RegisterHotKey(msgw, 2, modifiers, 'Q' as u32);
-        let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), hinst, 0);
         let hicon = tray_icon(cat::coat(COAT.load(Relaxed)));
         let mut nid: NOTIFYICONDATAW = zeroed();
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32; nid.hWnd = msgw; nid.uID = 1; nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; nid.uCallbackMessage = WM_TRAY; nid.hIcon = hicon;
         let tip: Vec<u16> = "喵随".encode_utf16().collect(); nid.szTip[..tip.len()].copy_from_slice(&tip);
-        if Shell_NotifyIconW(NIM_ADD, &nid) != 0 && hook != 0 {
+        if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
             run(win, msgw, &mut nid);
         } else {
-            MessageBoxW(0, wide("托盘或鼠标事件不可用，未替代指针。").as_ptr(), wide("喵随").as_ptr(), MB_OK | MB_ICONWARNING);
+            MessageBoxW(0, wide("托盘不可用，未替代指针。").as_ptr(), wide("喵随").as_ptr(), MB_OK | MB_ICONWARNING);
         }
         Shell_NotifyIconW(NIM_DELETE, &nid);
         UnregisterHotKey(msgw, 1); UnregisterHotKey(msgw, 2);
-        if hook != 0 { UnhookWindowsHookEx(hook); }
         DestroyIcon(nid.hIcon);
         DestroyWindow(win); DestroyWindow(msgw);
         CloseHandle(lock);
@@ -655,7 +776,7 @@ mod tests {
         for (idx, k) in cat::COATS.iter().enumerate() {
             assert_eq!(k.kind as usize, idx);
             let mut pixels = Vec::new();
-            for state in 0..20 {
+            for state in 0..=20 {
                 let s = rig::Rig::default().sample(1037, state, 0.3721, 0.347);
                 let image = cat::draw(&mut c, &s, state, 0.3721, k);
                 assert_eq!(image.len(), 96*96*4);
@@ -702,9 +823,9 @@ mod tests {
                 let n = (l.size + 2*l.margin) as usize;
                 std::slice::from_raw_parts(l.bits, n*n*4).to_vec()
             };
-            blit(&mut layer, frame, s.tail[8], true, None, pad.w, pad.h);
+            blit(&mut layer, frame, &s, None, pad.w, pad.h);
             let a = snapshot(&layer);
-            blit(&mut layer, frame, s.tail[8], true, Some((pad.data[0], 5.)), pad.w, pad.h);
+            blit(&mut layer, frame, &s, Some((pad.data[0], 5.)), pad.w, pad.h);
             let b = snapshot(&layer);
             assert!(b.chunks_exact(4).all(|p| p[..3].iter().all(|&v| v <= p[3])));
             assert!(a.chunks_exact(4).zip(b.chunks_exact(4)).all(|(p,q)| p[3] < 255 || p == q));
@@ -729,5 +850,30 @@ mod tests {
             let pose = b.tick(t,tracking,down,down,0,false,false);
             assert_eq!(pose.state, if i<90 {8} else if i==90 {20} else {2});
         }
+    }
+
+    #[test]
+    fn resume_ignores_hidden_volume_history_and_held_keys() {
+        let mut down = None;
+        assert!(!volume_pressed(&mut down, 1));
+        assert!(volume_pressed(&mut down, 1));
+        down = None;
+        assert!(!volume_pressed(&mut down, 0x8001));
+        assert!(!volume_pressed(&mut down, 0x8000));
+        assert!(!volume_pressed(&mut down, 0));
+        assert!(volume_pressed(&mut down, 0x8000));
+    }
+
+    #[test]
+    fn hidden_transition_clears_input_latches() {
+        BUTTONS.store(u32::MAX, Relaxed);
+        PRESSED.store(u32::MAX, Relaxed);
+        WHEEL.store(120, Relaxed);
+        PREVIEW.store(true, Relaxed);
+        reset_input_state();
+        assert_eq!(BUTTONS.load(Relaxed), 0);
+        assert_eq!(PRESSED.load(Relaxed), 0);
+        assert_eq!(WHEEL.load(Relaxed), 0);
+        assert!(!PREVIEW.load(Relaxed));
     }
 }

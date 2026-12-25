@@ -46,7 +46,8 @@ impl Action {
             Jump | Pounce | Meow => 500,
             Listen | Wake | Roll => 800,
             PurrTurn => 850,
-            Lick | Stretch | SpinFall => 1200,
+            Lick | Stretch => 1200,
+            SpinFall => 2400,
         }
     }
 
@@ -325,6 +326,13 @@ impl Behavior {
             || (moved && now.saturating_sub(self.started) >= 110)) {
             self.action = None;
         }
+        // 摔倒后星星散去再起身，按键和新的远距离跳扑可以提前打断。
+        if self.action == Some(SpinFall) {
+            self.active_at = now;
+            if now.saturating_sub(self.started) >= 800 && tracking.bound.is_some() {
+                self.action = None;
+            }
+        }
         let (mut state, mut phase) = self.pose(now, busy);
         if let Some(p) = tracking.bound {
             // 伸爪、滚轮、摇晃等显式输入优先，不能每拍重置起跳时间。
@@ -514,7 +522,9 @@ mod tests {
         expect(step(&mut b, 808, 0., 0, 0), 14, Some(Cue::Fall));
         expect(step(&mut b, 824, 0., 0, 0), 14, None);
         expect(step(&mut b, 1200, 0., 0, 0), 14, Some(Cue::Drop));
-        expect(step(&mut b, 1600, 0., 0, 0), 8, None);
+        expect(step(&mut b, 1600, 0., 0, 0), 14, None);
+        expect(step(&mut b, 2640, 0., 0, 0), 14, None);
+        assert_ne!(step(&mut b, 2800, 0., 0, 0).state, 14);
     }
 
     #[test]
