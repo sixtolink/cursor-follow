@@ -15,7 +15,7 @@ use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::Sleep;
 use windows_sys::Win32::System::WindowsProgramming::{GetPrivateProfileStringW, WritePrivateProfileStringW};
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_SHIFT };
 use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -219,17 +219,19 @@ unsafe fn handle_command(id: usize) {
 unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let m = wp as u32; let t = now_ms(); let mut b = BUTTONS.load(Ordering::Relaxed);
-        let x = ((wp >> 16) & 0xFFFF) as u32;
+        // 低级钩子：侧键编号与滚轮方向都在 MSLLHOOKSTRUCT.mouseData 的高 16 位
+        let info = lp as *const MSLLHOOKSTRUCT;
+        let mouse_data = if lp != 0 { (*info).mouseData } else { 0 };
+        let x = (mouse_data >> 16) & 0xFFFF;
         match m {
             WM_LBUTTONDOWN => { b |= 1; UNTIL[2].store(t + 520, Ordering::Relaxed); } WM_LBUTTONUP => b &= !1,
             WM_RBUTTONDOWN => { b |= 2; UNTIL[3].store(t + 820, Ordering::Relaxed); } WM_RBUTTONUP => b &= !2,
             WM_MBUTTONDOWN => { b |= 4; UNTIL[4].store(t + 520, Ordering::Relaxed); } WM_MBUTTONUP => b &= !4,
             WM_XBUTTONDOWN => { let bit = if x == 1 { 8 } else { 16 }; b |= bit; UNTIL[if x == 1 { 6 } else { 7 }].store(t + 820, Ordering::Relaxed); }
             WM_XBUTTONUP => { b &= if x == 1 { !8 } else { !16 }; }
-            WM_MOUSEWHEEL => { let delta = ((wp >> 16) & 0xFFFF) as u16 as i16 as i32; WHEEL.store(if delta > 0 { (t + 350) as i32 } else { -((t + 350) as i32) }, Ordering::Relaxed); UNTIL[5].store(t + 400, Ordering::Relaxed); }
+            WM_MOUSEWHEEL => { let delta = (mouse_data >> 16) as u16 as i16 as i32; WHEEL.store(if delta > 0 { (t + 350) as i32 } else { -((t + 350) as i32) }, Ordering::Relaxed); UNTIL[5].store(t + 400, Ordering::Relaxed); }
             _ => {}
         }
-        let _ = lp;
         BUTTONS.store(b, Ordering::Relaxed);
     }
     CallNextHookEx(0, code, wp, lp)
