@@ -1,0 +1,358 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>喵随 MeowFollow · 跟着鼠标跑的桌面小猫 — 在线体验与下载————与世界拥抱</title>
+<style>
+:root{--bg:#fff7ec;--ink:#2b2420;--muted:#6f6054;--accent:#e4572e;--accent2:#f3a712;--card:#fff;--line:#ead9c6;--shadow:4px 4px 0 var(--ink);
+--w:1200px;--gap:24px;--r:20px}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.75;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+.wrap{max-width:var(--w);margin:0 auto;padding:0 var(--gap)}
+a{color:inherit}
+/* 顶栏：左 logo，右导航，吸顶 */
+.top{position:sticky;top:0;z-index:10;background:rgba(255,247,236,.92);backdrop-filter:blur(8px);border-bottom:2px solid var(--line)}
+.top .wrap{display:flex;justify-content:space-between;align-items:center;height:64px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;letter-spacing:.3px;text-decoration:none;white-space:nowrap}
+.logo svg{width:30px;height:30px}
+nav{display:flex;gap:4px}nav a{color:var(--muted);text-decoration:none;font-weight:600;font-size:15px;padding:8px 14px;border-radius:999px;white-space:nowrap}nav a:hover{color:var(--accent);background:#fff}
+/* 首屏：左文右图，固定栅格 */
+.hero{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:48px;align-items:center;padding:64px 0 80px}
+.eyebrow{display:inline-block;background:var(--ink);color:#fff;font-size:12px;font-weight:700;letter-spacing:.14em;padding:5px 12px;border-radius:999px;margin-bottom:20px}
+h1{font-size:50px;line-height:1.14;margin:0 0 20px;letter-spacing:-1.2px;font-weight:800;text-wrap:balance}
+h1 em{font-style:normal;color:var(--accent)}
+.lead{font-size:19px;color:var(--muted);margin:0 0 32px}
+.btns{display:flex;flex-wrap:wrap;gap:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:12px 24px;border-radius:999px;font-weight:700;text-decoration:none;border:2px solid var(--ink);box-shadow:var(--shadow);transition:.15s;background:#fff;color:var(--ink);font-size:15px}
+.btn:hover{transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--ink)}.btn:active{transform:translate(0,0);box-shadow:2px 2px 0 var(--ink)}
+.btn.primary{background:var(--accent);color:#fff}.btn small{font-weight:600;opacity:.75}
+.frame{background:var(--card);border:2px solid var(--ink);border-radius:28px;box-shadow:8px 8px 0 var(--ink);padding:20px;position:relative;overflow:hidden}
+.frame::before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:28px 28px;opacity:.6}
+.frame svg{display:block;width:100%;height:auto;position:relative;filter:drop-shadow(6px 8px 0 rgba(43,36,32,.1))}
+.frame .cap{position:relative;margin-top:12px;font-size:13px;color:var(--muted);text-align:center}
+.strip{background:repeating-linear-gradient(45deg,var(--accent2),var(--accent2) 12px,#ffd166 12px,#ffd166 24px);height:14px}
+/* 章节：左侧编号标题，右侧内容，所有章节同一栅格 */
+section{padding:72px 0;border-bottom:2px solid var(--line)}
+.sec{display:grid;grid-template-columns:260px minmax(0,1fr);gap:40px;align-items:start}
+.sec-head .no{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:var(--accent);font-weight:700;letter-spacing:.14em}
+.sec-head h2{font-size:32px;margin:6px 0 10px;letter-spacing:-.5px;line-height:1.2}
+.sec-head p{color:var(--muted);margin:0;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+.card{background:var(--card);border:2px solid var(--ink);border-radius:var(--r);padding:24px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:8px}
+.card h3{margin:0;font-size:18px;display:flex;align-items:center;gap:8px}
+.card p{margin:0;color:var(--muted);font-size:15px;overflow-wrap:anywhere}
+.plat code{background:var(--bg);padding:3px 8px;border-radius:8px;font-size:12px;border:1px solid var(--line);align-self:flex-start;word-break:break-all;max-width:100%}
+.plat .btn{align-self:flex-start;margin-top:auto;padding:10px 18px;font-size:14px;min-height:44px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap)}
+.step{background:var(--card);border-radius:var(--r);padding:22px 24px;border:2px dashed var(--line);display:flex;gap:14px;align-items:flex-start}
+.step b{flex:0 0 34px;height:34px;background:var(--ink);color:#fff;border-radius:50%;text-align:center;line-height:34px;font-size:15px}
+.step span{color:var(--muted);font-size:15px}.step span strong{color:var(--ink);display:block}
+footer{padding:36px 0 64px;color:var(--muted);font-size:14px;display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap}
+footer a{color:var(--accent);text-decoration:none}.beian{display:flex;align-items:center;flex-wrap:wrap}.keys{font-family:ui-monospace,Consolas,monospace;background:var(--card);border:1px solid var(--line);padding:6px 10px;border-radius:8px}
+/* 平板：≤ 980px 首屏上下叠、章节标题到顶部、卡片两列 */
+@media(max-width:980px){.hero{grid-template-columns:1fr;gap:32px;padding:40px 0 56px}.frame{max-width:520px;margin:0 auto}h1{font-size:42px}.sec{grid-template-columns:1fr;gap:20px}.grid,.steps{grid-template-columns:repeat(2,minmax(0,1fr))}section{padding:56px 0}}
+/* 手机：≤ 640px 单列、按钮铺满、字号降档 */
+@media(max-width:640px){:root{--gap:16px}.top .wrap{height:56px}.logo{font-size:16px;gap:6px}.logo svg{width:26px;height:26px}nav{gap:0}nav a{padding:6px 8px;font-size:13px}nav a[href="#features"]{display:none}nav a[href="#author"]{display:none}h1{font-size:34px}.lead{font-size:17px}.btns{flex-direction:column}.btn{width:100%}.grid,.steps{grid-template-columns:1fr}.sec-head h2{font-size:26px}.frame{padding:14px;border-radius:20px}footer{flex-direction:column}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+</style></head><body>
+<header class="top"><div class="wrap"><a class="logo" href="#"><svg viewBox="0 0 64 64"><circle cx="32" cy="36" r="22" fill="#2b2420"/><polygon points="14,24 16,6 30,18" fill="#2b2420"/><polygon points="50,24 48,6 34,18" fill="#2b2420"/><polygon points="18,20 19,11 26,17" fill="#f4a6b8"/><polygon points="46,20 45,11 38,17" fill="#f4a6b8"/><ellipse cx="24" cy="36" rx="5" ry="6.5" fill="#f3a712"/><ellipse cx="40" cy="36" rx="5" ry="6.5" fill="#f3a712"/><ellipse cx="24" cy="36" rx="1.6" ry="5" fill="#2b2420"/><ellipse cx="40" cy="36" rx="1.6" ry="5" fill="#2b2420"/><polygon points="29,44 35,44 32,47" fill="#f4a6b8"/></svg>喵随 MeowFollow</a>
+<nav><a href="#features">功能</a><a href="#download">下载</a><a href="#author">联系</a><a href="https://github.com/sixtolink/cursor-follow">GitHub ↗</a></nav></div></header>
+
+<main class="wrap">
+<div class="hero">
+<div><span class="eyebrow">DESKTOP CAT · RUST · MIT</span>
+<h1>一只会<em>追着鼠标跑</em>的小黑猫，住在你的桌面上。</h1>
+<p class="lead">无需安装、不加服务。左键扑抓、右键警觉、中键跳，滚轮一滚就翻滚；脖子上的小鼠标挂件按哪个键亮哪个。七种毛色，托盘一键换。</p>
+<div class="btns"><a class="btn primary" href="https://github.com/sixtolink/cursor-follow/releases/latest/download/MeowFollow-v0.6.0-win-x64.zip">下载 Windows</a><a class="btn" href="#download">macOS · Linux</a><a class="btn" href="https://github.com/sixtolink/cursor-follow">源码 <small>MIT</small></a></div></div>
+<div class="frame"><svg viewBox="0 0 220 200" aria-label="猫" style="--cat-body:#2b2420;--cat-ear:#f4a6b8;--cat-eye:#f3a712"><ellipse cx="100" cy="182" rx="70" ry="6" fill="rgba(43,36,32,.12)"/><ellipse cx="100" cy="152" rx="62" ry="38" fill="var(--cat-body)"/><path d="M160 142 q34 -12 22 -50" stroke="var(--cat-body)" stroke-width="14" fill="none" stroke-linecap="round"/><circle cx="100" cy="90" r="48" fill="var(--cat-body)"/><polygon points="60,70 68,24 92,56" fill="var(--cat-body)"/><polygon points="140,70 132,24 108,56" fill="var(--cat-body)"/><polygon points="67,62 71,38 86,56" fill="var(--cat-ear)"/><polygon points="133,62 129,38 114,56" fill="var(--cat-ear)"/><ellipse cx="83" cy="92" rx="9.5" ry="12.5" fill="var(--cat-eye)"/><ellipse cx="117" cy="92" rx="9.5" ry="12.5" fill="var(--cat-eye)"/><ellipse cx="83" cy="92" rx="3" ry="9" fill="var(--cat-body)"/><ellipse cx="117" cy="92" rx="3" ry="9" fill="var(--cat-body)"/><circle cx="86" cy="88" r="1.8" fill="#fff"/><circle cx="120" cy="88" r="1.8" fill="#fff"/><polygon points="95,108 105,108 100,115" fill="var(--cat-ear)"/><path d="M92 118 q8 6 16 0" stroke="#f4a6b8" stroke-width="2" fill="none"/><circle cx="100" cy="150" r="7" fill="var(--cat-eye)"/></svg><div class="cap" id="cap">玄猫 · 默认毛色，下面可切换七种</div></div>
+</div>
+</main>
+<div class="strip"></div>
+<main class="wrap">
+<!-- ===== 01 它会什么：在线体验画板 ===== -->
+<section id="features"><div class="sec"><div class="sec-head"><div class="no">01</div><h2>它会什么</h2><p>下面是桌面版当前的真实行为表，画板里是它的缩小版：在画板里就能试原地转身、绕圈冒爱心、甩远大跳、按住伸爪、双击、拖动伸展、翻滚、摇晃、等待和喵叫。先挑毛色，猫和首屏的大猫会一起换。</p>
+<div class="coats" id="coats" role="group" aria-label="毛色"></div></div>
+<div class="demo-wrap">
+<div class="board frame" id="board"><canvas id="demo" aria-label="喵随在线体验画板"></canvas><div class="hint" id="hint">把鼠标移进来试试 · 左键按住伸爪 · 双击扑抓 · 拖动伸展 · 滚轮翻滚 · 来回摇一摇</div></div>
+<div class="demo-bar" role="group" aria-label="触发动作（触屏也能用）">
+<button class="chip" data-act="pawL">按住 左键 · 左爪</button>
+<button class="chip" data-act="pawR">按住 右键 · 右爪</button>
+<button class="chip" data-act="pawB">按住 左+右 · 双爪</button>
+<button class="chip" data-act="dblL">双击左键 · 扑抓</button>
+<button class="chip" data-act="dblR">双击右键 · 竖耳</button>
+<button class="chip" data-act="dblM">双击中键 · 跳跃</button>
+<button class="chip" data-act="roll">滚轮 · 翻滚</button>
+<button class="chip" data-act="purr">轻摇 · 呼噜转身</button>
+<button class="chip" data-act="dizzy">大幅摇 · 转圈跌倒</button>
+<button class="chip" data-act="wait">系统忙碌 · 等待动画</button>
+<button class="chip" data-act="meow">音量键 · 喵叫</button>
+</div>
+<div class="beh"><div class="beh-row"><span>在小猫附近轻轻移动</span><span>原地朝鼠标转身，微小抖动不拖着全身移动</span></div>
+<div class="beh-row"><span>绕着小猫画圈</span><span>原地转身换脚，尾巴跟随；同方向绕近一圈会歪头、动耳朵并冒出爱心</span></div>
+<div class="beh-row"><span>拉开距离慢移 / 快移</span><span>从当前姿势起步，越远跑得越快，靠近减速收脚；快速甩远可蓄力大跳一次</span></div>
+<div class="beh-row"><span>静止约 15 秒再移远</span><span>趴下、入睡，醒来时轻叫；小幅抖动不吵醒，点击可打断</span></div>
+<div class="beh-row"><span>左 / 右 / 中键</span><span>左爪 / 右爪 / 双爪，按住保持，松开收爪；左右一起按也是双爪</span></div>
+<div class="beh-row"><span>原地快速双击左 / 右 / 中键</span><span>扑抓 / 竖耳 / 跳跃</span></div>
+<div class="beh-row"><span>按住左键拖动</span><span>伸展并发出摩擦声，松开有落地声</span></div>
+<div class="beh-row"><span>纵向或横向滚轮</span><span>团成一团翻滚</span></div>
+<div class="beh-row"><span>轻轻来回摇 / 快速大幅摇</span><span>呼噜转身 / 转圈跌倒、晃头冒星星后起身，整段约 2.4 秒，可点击打断</span></div>
+<div class="beh-row"><span>系统忙碌 / 应用启动指针</span><span>出现等待动画</span></div>
+<div class="beh-row"><span>音量加减或静音键</span><span>张嘴喵叫，系统静音时只能看到动作</span></div></div>
+</div></div></section>
+<style>
+.coats{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.coat{appearance:none;border:2px solid var(--ink);background:#fff;font:inherit;font-weight:700;font-size:13px;padding:6px 12px 6px 8px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;box-shadow:2px 2px 0 var(--ink);min-height:36px}
+.coat i{width:16px;height:16px;border-radius:50%;display:inline-block;border:1.5px solid var(--ink)}
+.coat.on{background:var(--ink);color:#fff}
+.board{padding:0;aspect-ratio:16/9;cursor:none;touch-action:none;position:relative}
+.board canvas{display:block;width:100%;height:100%;border-radius:26px}
+.board::before{border-radius:26px}
+.board .hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:12px;line-height:1.6;font-weight:700;padding:5px 12px;border-radius:999px;opacity:.9;pointer-events:none;transition:opacity .4s;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.board .hint.hide{opacity:0}
+.demo-wrap{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+.demo-bar{display:flex;flex-wrap:wrap;gap:8px}
+.chip{appearance:none;border:2px solid var(--ink);background:#fff;color:var(--ink);font:inherit;font-weight:700;font-size:13px;padding:8px 14px;border-radius:999px;box-shadow:3px 3px 0 var(--ink);cursor:pointer;min-height:40px}
+.chip:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--ink)}.chip:active,.chip.on{transform:translate(1px,1px);box-shadow:1px 1px 0 var(--ink);background:var(--accent);color:#fff}
+.beh{background:var(--card);border:2px solid var(--ink);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+.beh-row{display:grid;grid-template-columns:minmax(160px,1fr) 2fr;gap:16px;padding:12px 20px;border-top:2px solid var(--line);font-size:15px}
+.beh-row:first-child{border-top:0}.beh-row span:first-child{font-weight:700}.beh-row span:last-child{color:var(--muted)}
+@media(max-width:980px){.board{aspect-ratio:4/3}}
+@media(max-width:640px){.chip{flex:1 1 calc(50% - 8px)}.beh-row{grid-template-columns:1fr;gap:2px;padding:10px 14px}}
+</style>
+<script>
+(function(){
+  var FB = window.__meowFB = { stopped: false };
+  var COATS = [
+    {id:'tabby', name:'橘白虎斑', body:'#f08a3c', stripe:'#c9611e', ear:'#f4a6b8', eye:'#f3a712', belly:'#fff3e6'},
+    {id:'black', name:'玄猫', body:'#2b2420', stripe:null, ear:'#f4a6b8', eye:'#f3a712'},
+    {id:'blue', name:'英短蓝猫', body:'#5b6b7f', stripe:null, ear:'#e8a3b4', eye:'#f3a712'},
+    {id:'siamese', name:'暹罗', body:'#d8c6ae', stripe:null, ear:'#4a3b33', eye:'#4f8fe0', points:'#4a3b33'},
+    {id:'calico', name:'三花', body:'#f4f1ec', stripe:null, ear:'#f4a6b8', eye:'#f3a712', patches:['#f08a3c','#2b2420']},
+    {id:'silver', name:'银渐层', body:'#d6d9dd', stripe:null, ear:'#e9b3c0', eye:'#6cbf6c', tip:'#7d848d'},
+    {id:'ragdoll', name:'布偶', body:'#efe6dc', stripe:null, ear:'#5a4a42', eye:'#5aa0e6', points:'#5a4a42', mask:true}
+  ];
+  var coat = COATS[1];
+  var canvas = document.getElementById('demo'); var ctx = canvas.getContext('2d'); var board = document.getElementById('board'); var hint = document.getElementById('hint');
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var W = 0, H = 0;
+  function resize(){ if (FB.stopped) return; var r = board.getBoundingClientRect(); var dpr = Math.min(2, window.devicePixelRatio || 1); W = r.width; H = r.height; canvas.width = Math.round(W*dpr); canvas.height = Math.round(H*dpr); ctx.setTransform(dpr,0,0,dpr,0,0); }
+  resize(); window.addEventListener('resize', resize);
+  // 毛色选择：同时改首屏 SVG 的 CSS 变量
+  var coatsEl = document.getElementById('coats');
+  COATS.forEach(function(c, i){ var b = document.createElement('button'); b.className = 'coat' + (i===1?' on':''); b.type='button'; b.setAttribute('data-i', i); b.innerHTML = '<i style="background:'+c.body+'"></i>'+c.name; b.addEventListener('click', function(){ coat = c; Array.prototype.forEach.call(coatsEl.children, function(x){ x.classList.remove('on'); }); b.classList.add('on'); var cap=document.getElementById('cap'); if(cap) cap.textContent = c.name + ' · 在下面切换七种毛色'; document.documentElement.style.setProperty('--cat-body', c.body); document.documentElement.style.setProperty('--cat-ear', c.ear); document.documentElement.style.setProperty('--cat-eye', c.eye); }); coatsEl.appendChild(b); });
+  document.documentElement.style.setProperty('--cat-body', coat.body); document.documentElement.style.setProperty('--cat-ear', coat.ear); document.documentElement.style.setProperty('--cat-eye', coat.eye); var cap=document.getElementById('cap'); if(cap) cap.textContent = coat.name + ' · 在下面切换七种毛色'; document.documentElement.style.setProperty('--cat-eye', coat.eye);
+  var INK='#2b2420', PINK='#f4a6b8', AMBER='#f3a712', WHITE='#fff';
+  var cat = { x:0, y:0, tx:0, ty:0, px:0, py:0, face:1, state:'idle', t:0, idleT:0, blink:0, tail:0, zzz:0, pawL:false, pawR:false, drag:false, circleA:0, circleDir:0, leapReady:true, shake:[], bubble:null, bubbleT:0, hearts:0, earWig:0, headTilt:0, stars:0, waitT:0 };
+  cat.x = cat.tx = W*0.5; cat.y = cat.ty = H*0.55;
+  var pointer = { x:-999, y:-999, inside:false };
+  var ACT = { pounce:0.7, ears:0.8, jump:0.75, roll:0.8, dizzy:2.4, purr:1.2, meow:0.9, leap:0.9 };
+  function say(txt){ cat.bubble = txt; cat.bubbleT = 1.2; }
+  function flash(a){ var b = document.querySelector('.chip[data-act="'+a+'"]'); if(!b) return; b.classList.add('on'); setTimeout(function(){ b.classList.remove('on'); }, 450); }
+  function act(a){ if (ACT[a]) { cat.state = a; cat.t = 0; } flash(a); }
+  function pt(e){ var r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  var lastClick = { t:0, b:-1 };
+  board.addEventListener('pointermove', function(e){ var p = pt(e); var dx = p.x - pointer.x, dy = p.y - pointer.y; pointer.x = p.x; pointer.y = p.y; pointer.inside = true;
+    if (cat.state==='sleep'){ if (Math.hypot(p.x-cat.x, p.y-cat.y) > 60 || Math.hypot(dx,dy) > 40) { cat.state='idle'; say('喵~'); } else { return; } }
+    if (cat.state==='idle'||cat.state==='run') cat.idleT = 0;
+    if (cat.drag && (e.buttons & 1)) { cat.tx = p.x; cat.ty = p.y; }
+    else if (Math.hypot(p.x-cat.x, p.y-cat.y) > 110) { // 远了才追；快速甩远 → 蓄力大跳
+      var jump = Math.hypot(p.x-cat.tx, p.y-cat.ty) > 260; cat.tx = p.x; cat.ty = p.y; if (jump && cat.leapReady && !reduce) { act('leap'); cat.leapReady = false; } }
+    else { // 近身：只转身；绕圈累计角度
+      var a0 = Math.atan2(pointer.y-cat.y, pointer.x-cat.x); var a1 = Math.atan2(p.y-cat.y, p.x-cat.x); var da = a1 - a0; if (da > Math.PI) da -= 2*Math.PI; if (da < -Math.PI) da += 2*Math.PI;
+      if (cat.circleDir !== Math.sign(da) && da !== 0) { cat.circleDir = Math.sign(da); cat.circleA = 0; } cat.circleA += Math.abs(da);
+      if (cat.circleA > 2*Math.PI) { cat.circleA = 0; cat.hearts = 1.6; cat.headTilt = 0.5; cat.earWig = 1; say('♥'); }
+      if (Math.abs(p.x - cat.x) > 12) cat.face = p.x > cat.x ? 1 : -1; }
+    // 摇晃检测：来回折返
+    cat.shake.push({x:p.x, y:p.y, t:performance.now()}); while (cat.shake.length && performance.now() - cat.shake[0].t > 900) cat.shake.shift();
+    if (cat.shake.length >= 4 && !ACT[cat.state]) { var flips=0, amp=0; for (var i=2;i<cat.shake.length;i++){ var d1=cat.shake[i-1].x-cat.shake[i-2].x, d2=cat.shake[i].x-cat.shake[i-1].x; if (d1*d2<0) { flips++; amp=Math.max(amp, Math.abs(d2)); } } if (flips>=2) act(amp > 90 ? 'dizzy' : 'purr'); }
+    hint.classList.add('hide'); });
+  board.addEventListener('pointerleave', function(){ pointer.inside=false; cat.pawL=cat.pawR=cat.drag=false; });
+  board.addEventListener('pointerdown', function(e){ e.preventDefault(); var p = pt(e); pointer.x=p.x; pointer.y=p.y; pointer.inside=true; cat.tx=p.x; cat.ty=p.y; if (cat.state==='sleep') { cat.state='idle'; }
+    if (ACT[cat.state]) return; // 可点击打断
+    var now = performance.now(); var dbl = (now - lastClick.t < 260 && lastClick.b === e.button); lastClick = { t: now, b: e.button };
+    if (dbl) { act(e.button===0 ? 'pounce' : e.button===2 ? 'ears' : 'jump'); return; }
+    if (e.button===0) { cat.pawL = true; cat.drag = true; } else if (e.button===2) cat.pawR = true; else { cat.pawL = cat.pawR = true; } });
+  board.addEventListener('pointerup', function(e){ if (e.button===0) { cat.pawL=false; cat.drag=false; } else if (e.button===2) cat.pawR=false; else { cat.pawL=cat.pawR=false; } });
+  board.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  board.addEventListener('wheel', function(e){ e.preventDefault(); if (ACT[cat.state] && cat.state!=='roll') return; act('roll'); }, { passive:false });
+  Array.prototype.forEach.call(document.querySelectorAll('.chip[data-act]'), function(b){ b.addEventListener('click', function(){ var a=b.getAttribute('data-act'); if (window.__meowCoreChip && window.__meowCoreChip(a)) return; if(!pointer.inside){ cat.tx=W*0.5; cat.ty=H*0.55; }
+    if (a==='pawL') { cat.pawL=!cat.pawL; } else if (a==='pawR') { cat.pawR=!cat.pawR; } else if (a==='pawB') { cat.pawL=cat.pawR=!(cat.pawL&&cat.pawR); flash(a); } else if (a==='dblL') act('pounce'); else if (a==='dblR') act('ears'); else if (a==='dblM') act('jump'); else if (a==='roll') act('roll'); else if (a==='purr') act('purr'); else if (a==='dizzy') act('dizzy'); else if (a==='wait') { cat.waitT = 2.5; flash(a); } else if (a==='meow') { act('meow'); say('喵'); } }); });
+  function ell(x,y,rx,ry,fill){ ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2); ctx.fillStyle=fill; ctx.closePath(); ctx.fill(); }
+  function rr(x,y,w,h,r,fill){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); ctx.fillStyle=fill; ctx.fill(); }
+  function tri(a,b,c,fill){ ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.lineTo(c[0],c[1]); ctx.closePath(); ctx.fillStyle=fill; ctx.fill(); }
+  function ease(t){ return t<0.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2; }
+  FB.stop = function(){ FB.stopped = true; };
+  FB.resume = function(){ FB.stopped = false; FB.resize(); FB.last = performance.now(); requestAnimationFrame(frame); };
+  FB.resize = resize;
+  var last = performance.now();
+  function frame(now){
+    if (FB.stopped) return;
+    var dt = Math.min(0.05, (now-last)/1000); last = now;
+    cat.tail += dt * (reduce ? 0 : (cat.state==='run' ? 9 : 2.6));
+    if (cat.blink > 0) cat.blink -= dt; else if (!reduce && Math.random() < dt*0.6) cat.blink = 0.12;
+    if (cat.hearts>0) cat.hearts -= dt; if (cat.earWig>0) cat.earWig -= dt; if (cat.headTilt>0) cat.headTilt -= dt; if (cat.bubbleT>0) cat.bubbleT -= dt; if (cat.waitT>0) cat.waitT -= dt;
+    if (ACT[cat.state]) { cat.t += dt; if (cat.t >= ACT[cat.state]) { cat.state='idle'; cat.t=0; } }
+    else {
+      var dx = cat.tx - cat.x, dy = cat.ty - cat.y, d = Math.hypot(dx,dy);
+      if (d > 110 && !reduce) { cat.state='run'; cat.idleT=0; var sp = Math.min(300, 90 + d*1.5); var step = Math.min(d - 90, sp*dt); if (step > 0) { cat.x += dx/d*step; cat.y += dy/d*step; } if (Math.abs(dx) > 6) cat.face = dx>0?1:-1; }
+      else if (cat.state==='run') cat.state='idle';
+      else { cat.idleT += dt; if (cat.idleT > 15) cat.state='sleep'; if (cat.idleT > 0.8 && d < 60) cat.leapReady = true; }
+    }
+    ctx.clearRect(0,0,W,H);
+    var s = Math.max(0.55, Math.min(1.6, W/420));
+    var cx = cat.x, cy = cat.y, stretch=1, squat=1, rot=0, lift=0, earUp=0, eyesWide=1, mouth=0, tilt=0;
+    var t = cat.t, k;
+    if (cat.state==='pounce'){ k = t/ACT.pounce; squat = 1 - 0.35*Math.sin(Math.PI*Math.min(1,k*1.6)); stretch = 1 + 0.25*Math.sin(Math.PI*k); eyesWide = 1.3; if (k<0.5) cx += cat.face*-14*s*Math.sin(Math.PI*k*2); else cx += cat.face*26*s*ease((k-0.5)*2); }
+    if (cat.state==='ears'){ k = Math.min(1,t/0.25); earUp = 8*s*k; squat = 1 + 0.12*k; eyesWide = 1.25; }
+    if (cat.state==='jump'){ k = t/ACT.jump; lift = -70*s*Math.sin(Math.PI*k); squat = 1 - 0.12*Math.sin(Math.PI*k); }
+    if (cat.state==='leap'){ k = t/ACT.leap; if (k<0.35) { squat = 1 - 0.4*ease(k/0.35); } else { var kk=(k-0.35)/0.65; lift = -90*s*Math.sin(Math.PI*kk); stretch = 1.2; cx += cat.face*120*s*ease(kk); } eyesWide = 1.3; }
+    if (cat.state==='roll'){ k = t/ACT.roll; rot = cat.face * k*Math.PI*2; lift = -10*s*Math.sin(Math.PI*k); squat = 0.8; }
+    if (cat.state==='dizzy'){ k = t/ACT.dizzy; if (k<0.4) { rot = cat.face * (k/0.4) * Math.PI*2; lift = -8*s*Math.sin(Math.PI*k/0.4); } else { rot = 0; tilt = Math.sin((k-0.4)*14)*0.25*(1-(k-0.4)/0.6); cat.stars = 1; } }
+    if (cat.state==='purr'){ k = t/ACT.purr; rot = cat.face * Math.sin(Math.PI*k)*0.35; squat = 1 + 0.1*Math.sin(Math.PI*k); if (cat.bubbleT<=0) say('呼噜呼噜'); }
+    if (cat.state==='meow'){ k = t/ACT.meow; mouth = Math.sin(Math.PI*k); }
+    if (cat.state==='sleep'){ squat = 0.72; cat.zzz += dt; }
+    if (cat.drag && (cat.pawL)) { stretch = 1.35; squat = 0.8; }
+    var bob = (cat.state==='run' && !reduce) ? Math.abs(Math.sin(cat.tail*1.3))*4*s : 0;
+    cy += lift + bob;
+    if (cat.state!=='dizzy') cat.stars = 0;
+    ell(cat.x, cat.y + 46*s, 46*s*squat + (lift?-lift*0.15:0), 7*s, 'rgba(43,36,32,.14)');
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(cat.face, 1); ctx.rotate(rot*cat.face);
+    var bodyRx = 44*s*stretch, bodyRy = 26*s*squat;
+    var c = coat;
+    // 尾巴
+    var tx0 = -bodyRx*0.9, ty0 = -4*s; var sway = reduce?0:Math.sin(cat.tail)*0.5;
+    ctx.beginPath(); ctx.moveTo(tx0, ty0); ctx.quadraticCurveTo(tx0-26*s, ty0-30*s*(1+squat*0.4), tx0-8*s + Math.sin(cat.tail)*10*s, ty0-58*s - earUp); ctx.lineWidth = 11*s; ctx.lineCap='round'; ctx.strokeStyle = c.points || c.body; ctx.stroke();
+    if (c.tip) { ctx.beginPath(); ctx.moveTo(tx0-8*s + Math.sin(cat.tail)*10*s, ty0-58*s - earUp); ctx.lineTo(tx0-10*s + Math.sin(cat.tail)*10*s, ty0-52*s - earUp); ctx.lineWidth = 11*s; ctx.strokeStyle = c.tip; ctx.stroke(); }
+    // 爪：按住伸出
+    var legOff = (cat.state==='run' && !reduce) ? Math.sin(cat.tail*2.6)*7*s : 0;
+    var pawLen = cat.pawL ? 14*s : 0, pawLenR = cat.pawR ? 14*s : 0;
+    rr(-bodyRx*0.75 + legOff, bodyRy*0.55, 12*s, 22*s + (cat.face===1 ? pawLen : pawLenR), 6*s, c.body); rr(-bodyRx*0.3 - legOff, bodyRy*0.6, 12*s, 22*s, 6*s, c.body);
+    rr(bodyRx*0.15 + legOff, bodyRy*0.6, 12*s, 22*s + (cat.face===1 ? pawLenR : pawLen), 6*s, c.body); rr(bodyRx*0.55 - legOff, bodyRy*0.55, 12*s, 22*s, 6*s, c.body);
+    if (cat.pawL) { rr(bodyRx*0.1 + legOff, bodyRy*0.6 + 22*s + (cat.face===1?pawLenR:pawLen), 12*s, 14*s, 6*s, c.body); }
+    if (cat.pawR) { rr(-bodyRx*0.8 + legOff, bodyRy*0.55 + 22*s + (cat.face===1?pawLen:pawLenR), 12*s, 14*s, 6*s, c.body); }
+    // 身体 + 花纹
+    ell(0, 0, bodyRx, bodyRy, c.body);
+    if (c.belly) ell(bodyRx*0.1, bodyRy*0.35, bodyRx*0.5, bodyRy*0.4, c.belly);
+    if (c.stripe) { ctx.save(); ctx.beginPath(); ctx.ellipse(0,0,bodyRx,bodyRy,0,0,Math.PI*2); ctx.clip(); ctx.strokeStyle = c.stripe; ctx.lineWidth = 5*s; for (var i=-2;i<=2;i++){ ctx.beginPath(); ctx.moveTo(i*16*s, -bodyRy*1.1); ctx.quadraticCurveTo(i*16*s + 8*s, 0, i*16*s, bodyRy*1.1); ctx.stroke(); } ctx.restore(); }
+    if (c.patches) { ctx.save(); ctx.beginPath(); ctx.ellipse(0,0,bodyRx,bodyRy,0,0,Math.PI*2); ctx.clip(); ell(-bodyRx*0.45, -bodyRy*0.3, bodyRx*0.42, bodyRy*0.6, c.patches[0]); ell(bodyRx*0.4, bodyRy*0.2, bodyRx*0.4, bodyRy*0.55, c.patches[1]); ctx.restore(); }
+    // 头
+    var hx = bodyRx*0.55, hy = -bodyRy*0.95 - earUp*0.5, hr = 30*s;
+    var wig = cat.earWig>0 ? Math.sin(cat.earWig*25)*3*s : 0;
+    tri([hx-hr*0.85, hy-hr*0.45], [hx-hr*0.55, hy-hr*1.55-earUp], [hx-hr*0.05, hy-hr*0.85], c.points || c.body);
+    tri([hx+hr*0.85, hy-hr*0.45], [hx+hr*0.55, hy-hr*1.55-earUp+wig], [hx+hr*0.05, hy-hr*0.85], c.points || c.body);
+    tri([hx-hr*0.7, hy-hr*0.62], [hx-hr*0.55, hy-hr*1.25-earUp], [hx-hr*0.25, hy-hr*0.85], c.ear);
+    tri([hx+hr*0.7, hy-hr*0.62], [hx+hr*0.55, hy-hr*1.25-earUp+wig], [hx+hr*0.25, hy-hr*0.85], c.ear);
+    ctx.save(); ctx.translate(hx, hy); ctx.rotate(tilt*cat.face);
+    ell(0, 0, hr, hr*0.92, c.body);
+    if (c.mask) { ctx.save(); ctx.beginPath(); ctx.ellipse(0,0,hr,hr*0.92,0,0,Math.PI*2); ctx.clip(); ell(hr*0.35, -hr*0.1, hr*0.75, hr*0.7, c.points); ctx.restore(); }
+    var ex = hr*0.1, ey = -hr*0.05; var open = cat.state==='sleep' ? 0 : (cat.blink>0 ? 0.15 : 1);
+    if (open > 0.3) { ell(ex - hr*0.42, ey, hr*0.2*eyesWide, hr*0.28*eyesWide*open, c.eye); ell(ex + hr*0.42, ey, hr*0.2*eyesWide, hr*0.28*eyesWide*open, c.eye); ell(ex - hr*0.42, ey, hr*0.06, hr*0.22*open, INK); ell(ex + hr*0.42, ey, hr*0.06, hr*0.22*open, INK); ctx.fillStyle = WHITE; ctx.beginPath(); ctx.arc(ex - hr*0.48, ey - hr*0.1, hr*0.05, 0, Math.PI*2); ctx.arc(ex + hr*0.36, ey - hr*0.1, hr*0.05, 0, Math.PI*2); ctx.fill(); }
+    else { ctx.strokeStyle = c.eye; ctx.lineWidth = 2.2*s; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(ex - hr*0.6, ey); ctx.lineTo(ex - hr*0.24, ey); ctx.moveTo(ex + hr*0.24, ey); ctx.lineTo(ex + hr*0.6, ey); ctx.stroke(); }
+    tri([ex - hr*0.08, ey + hr*0.42], [ex + hr*0.08, ey + hr*0.42], [ex, ey + hr*0.55], PINK);
+    if (mouth > 0.05) { ell(ex, ey + hr*0.78, hr*0.18*mouth, hr*0.24*mouth, '#c2415a'); } else { ctx.strokeStyle = PINK; ctx.lineWidth = 1.6*s; ctx.beginPath(); ctx.moveTo(ex, ey + hr*0.55); ctx.quadraticCurveTo(ex + hr*0.12, ey + hr*0.7, ex + hr*0.22, ey + hr*0.6); ctx.stroke(); }
+    ctx.restore();
+    ell(hx - hr*0.1, hy + hr*0.95, 6*s, 6*s, AMBER);
+    ctx.restore();
+    // 气泡 / 爱心 / 星星 / Zzz / 等待动画
+    if (cat.bubble && cat.bubbleT > 0) { ctx.font = 'bold ' + (14*s) + 'px "Noto Sans SC","Microsoft YaHei",sans-serif'; var tw = ctx.measureText(cat.bubble).width; var bx = cat.x + 40*s, by = cat.y - 70*s; rr(bx - 8, by - 14, tw + 16, 26, 12, '#fff'); ctx.fillStyle = INK; ctx.textAlign='left'; ctx.textBaseline='middle'; ctx.fillText(cat.bubble, bx, by); }
+    if (cat.hearts > 0) { ctx.fillStyle = '#ff6b81'; var hx2 = cat.x + 30*s, hy2 = cat.y - 80*s - (1.6-cat.hearts)*20; ctx.font = 'bold ' + (18*s*(0.6+cat.hearts/3)) + 'px sans-serif'; ctx.fillText('♥', hx2, hy2); ctx.fillText('♥', hx2 + 16*s, hy2 + 10*s); }
+    if (cat.stars) { ctx.fillStyle = AMBER; ctx.font = 'bold ' + (13*s) + 'px sans-serif'; for (var j=0;j<3;j++){ var a = now/300 + j*2.09; ctx.fillText('★', cat.x + Math.cos(a)*46*s, cat.y - 50*s + Math.sin(a)*12*s); } }
+    if (cat.state==='sleep'){ ctx.fillStyle='rgba(43,36,32,.55)'; ctx.font = (14*s + 6*Math.abs(Math.sin(cat.zzz*1.5))) + 'px ui-monospace,Consolas,monospace'; ctx.textAlign='left'; ctx.textBaseline='alphabetic'; var zn = 1 + Math.floor(cat.zzz*0.8)%3; ctx.fillText('z'.repeat(zn), cat.x + 40*s, cat.y - 60*s); }
+    if (cat.waitT > 0) { ctx.strokeStyle = INK; ctx.lineWidth = 3*s; ctx.beginPath(); ctx.arc(cat.x, cat.y - 90*s, 10*s, now/200, now/200 + 4.2); ctx.stroke(); }
+    ctx.textBaseline='alphabetic';
+    if (pointer.inside){ ctx.beginPath(); ctx.arc(pointer.x, pointer.y, 6, 0, Math.PI*2); ctx.fillStyle = WHITE; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = INK; ctx.stroke(); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+<script>
+// ===== 客户端本体在线版：加载 WebAssembly 核心（behavior/rig/cat/face/canvas/follow 原样编译），成功后接管画板；失败保留上面的简化画板 =====
+(function(){
+  var canvas = document.getElementById('demo'), board = document.getElementById('board'); if (!canvas || !board || !window.__meowFB) return;
+  var ctx = canvas.getContext('2d');
+  var MAX_DPR = 1.5, SIZE_PX = 128, SPEED = 1, EDGE_GAP_MS = 80, BTN_MASK = [1, 4, 2];
+  var core = null, raf = 0, dpr = 1, cssW = 0, cssH = 0, pxW = 0, pxH = 0, imageData = null, busy = false, coatIndex = 1;
+  var input = { px: -1, py: -1, buttons: 0, pressed: 0, wheel: 0, meow: 0 }, pending = [];
+  function resize() { if (!core) return; var r = canvas.getBoundingClientRect(); dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR); cssW = Math.max(1, r.width); cssH = Math.max(1, r.height); pxW = Math.round(cssW * dpr); pxH = Math.round(cssH * dpr); if (canvas.width !== pxW) canvas.width = pxW; if (canvas.height !== pxH) canvas.height = pxH; imageData = null; }
+  function u32hex(c) { var v = (Number(c) >>> 0) & 0xffffff; return '#' + v.toString(16).padStart(6, '0'); }
+  function readCoats(inst) { var out = [], n = Number(inst.coat_count()) || 0; for (var i = 0; i < n && i < 32; i++) { var cols = inst.coat_colors(i); out.push({ name: String(inst.coat_name(i)), colors: [cols && cols.length > 0 ? u32hex(cols[0]) : '#2b2420', cols && cols.length > 1 ? u32hex(cols[1]) : '#f4a6b8', cols && cols.length > 2 ? u32hex(cols[2]) : '#f3a712'] }); } return out; }
+  function consumeEdges(now) { var p = 0; for (var i = pending.length - 1; i >= 0; i--) { if (now >= pending[i].at) { p |= pending[i].mask; pending.splice(i, 1); } } return p; }
+  function fail(msg) { console.warn('[meow] ' + msg); core = null; window.__meowCoreChip = null; window.__meowFB.resume(); var h = document.getElementById('hint'); if (h) { h.textContent = '核心加载失败，已退回简化画板'; h.classList.remove('hide'); } }
+  function frame(now) {
+    raf = 0; if (!core) return;
+    var pressed = consumeEdges(now), inside = input.px >= 0, buf;
+    try { buf = core.tick(now, inside ? input.px * dpr : -1, inside ? input.py * dpr : -1, pxW, pxH, input.buttons, pressed, input.wheel, input.meow, busy); }
+    catch (e) { fail('核心渲染出错，退回简化画板：' + e); return; }
+    if (buf && buf.length === pxW * pxH * 4) { if (!imageData || imageData.width !== pxW || imageData.height !== pxH) imageData = ctx.createImageData(pxW, pxH); imageData.data.set(buf); ctx.putImageData(imageData, 0, 0); }
+    input.pressed = 0; input.wheel = 0; input.meow = 0;
+    raf = requestAnimationFrame(frame);
+  }
+  function toLocal(e) { var r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  function onMove(e) { var p = toLocal(e); input.px = p.x; input.py = p.y; }
+  function onLeave() { input.px = -1; input.py = -1; input.buttons = 0; }
+  function onDown(e) { if (!core) return; onMove(e); if (e.pointerType === 'touch' && !e.isPrimary) return; var mask = e.pointerType === 'touch' ? 1 : (BTN_MASK[e.button] || 0); if (!mask) return; input.buttons |= mask; input.pressed |= mask; }
+  function onUp(e) { var mask = e.pointerType === 'touch' ? 1 : (BTN_MASK[e.button] || 0); input.buttons &= ~mask; }
+  function onWheel(e) { if (!core) return; var dir = Math.sign(e.deltaY + e.deltaX); if (dir) input.wheel += dir; }
+  ['pointerenter', 'pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'pointerleave'].forEach(function(ev) { board.addEventListener(ev, { pointerenter: onMove, pointermove: onMove, pointerdown: onDown, pointerup: onUp, pointercancel: onLeave, pointerleave: onLeave }[ev]); });
+  board.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', function() { if (document.hidden) { if (raf) cancelAnimationFrame(raf); raf = 0; } else if (core && !raf) raf = requestAnimationFrame(frame); });
+  // chip：注入桌面语义的输入；双击类动作 = 两次 pressed 边沿；摇晃 = 指针来回摆动模拟
+  window.__meowCoreChip = function(a) {
+    if (!core) return false;
+    var b = document.querySelector('.chip[data-act="' + a + '"]'); if (b) { b.classList.add('on'); setTimeout(function() { b.classList.remove('on'); }, 450); }
+    var now = performance.now();
+    if (a === 'pounce' || a === 'dblL') { pending.push({ mask: 1, at: now }, { mask: 1, at: now + EDGE_GAP_MS }); }
+    else if (a === 'alert' || a === 'dblR') { pending.push({ mask: 2, at: now }, { mask: 2, at: now + EDGE_GAP_MS }); }
+    else if (a === 'jump' || a === 'dblM') { pending.push({ mask: 4, at: now }, { mask: 4, at: now + EDGE_GAP_MS }); }
+    else if (a === 'pawL') { input.buttons ^= 1; }
+    else if (a === 'pawR') { input.buttons ^= 2; }
+    else if (a === 'pawB') { input.buttons ^= 3; }
+    else if (a === 'roll') { input.wheel += 1; }
+    else if (a === 'wait') { busy = !busy; }
+    else if (a === 'meow') { input.meow = 1; }
+    else if (a === 'purr' || a === 'dizzy') {
+      if (input.px < 0) { input.px = cssW / 2; input.py = cssH / 2; }
+      var cx = input.px, amp = a === 'dizzy' ? 110 : 40, t0 = now;
+      setInterval(function() { var t = performance.now() - t0; if (t > 700) { input.px = cx; return; } input.px = cx + Math.sin(t / (a === 'dizzy' ? 70 : 140)) * amp; }, 30);
+    }
+    return true;
+  };
+  function setCoat(i, coats) { coatIndex = i; try { core.set_coat(i); } catch (e) {} var c = coats[i]; if (!c) return; var r = document.documentElement; r.style.setProperty('--cat-body', c.colors[0]); r.style.setProperty('--cat-ear', c.colors[1]); r.style.setProperty('--cat-eye', c.colors[2]); var cap = document.getElementById('cap'); if (cap) cap.textContent = c.name + ' · 客户端同款毛色，下面切换'; }
+  function rebuildCoats(coats) { var el = document.getElementById('coats'); if (!el) return; el.innerHTML = ''; coats.forEach(function(c, i) { var b = document.createElement('button'); b.type = 'button'; b.className = 'coat' + (i === coatIndex ? ' on' : ''); b.innerHTML = '<i style="background:' + c.colors[0] + '"></i>' + c.name; b.addEventListener('click', function() { Array.prototype.forEach.call(el.children, function(x) { x.classList.remove('on'); }); b.classList.add('on'); setCoat(i, coats); }); el.appendChild(b); }); }
+  (async function() {
+    try {
+      var mod = await import('./meow/meow_core.js');
+      if (typeof mod.default !== 'function') throw new Error('meow_core.js 缺少默认导出 init()');
+      await mod.default();
+      var MeowCore = mod.MeowCore; if (typeof MeowCore !== 'function') throw new Error('meow_core.js 缺少 MeowCore');
+      core = new MeowCore(SIZE_PX, SPEED);
+      var coats = readCoats(core); setCoat(coatIndex, coats); rebuildCoats(coats);
+      window.__meowFB.stop(); resize(); ctx.clearRect(0, 0, pxW, pxH);
+      raf = requestAnimationFrame(frame);
+      var h = document.getElementById('hint'); if (h && !h.classList.contains('hide')) h.textContent = '客户端本体在线版：移入鼠标，左键按住伸爪 · 双击扑抓 · 拖动伸展 · 滚轮翻滚 · 来回摇一摇';
+    } catch (e) { fail('核心加载失败，退回简化画板：' + e); }
+  })();
+})();
+</script></script>
+<section id="download"><div class="sec"><div class="sec-head"><div class="no">02</div><h2>下载</h2><p>全部来自 GitHub Release。Windows 版没有代码签名证书，会提示“未知发布者”，点“更多信息 → 仍要运行”。</p></div>
+<div class="grid plat">
+<div class="card"><h3>Windows 10 / 11</h3><code>MeowFollow-v0.6.0-win-x64.zip</code><p>解压后双击 MeowFollow.exe；托盘图标右键设置。另有小鱼干主题指针包。</p><a class="btn primary" href="https://github.com/sixtolink/cursor-follow/releases/latest/download/MeowFollow-v0.6.0-win-x64.zip">下载 Windows</a></div>
+<div class="card"><h3>macOS 13+</h3><code>MeowFollow-v0.6.0-macos-universal.zip</code><p>Apple Silicon / Intel 通用；首次右键 → 打开。菜单栏图标。</p><a class="btn" href="https://github.com/sixtolink/cursor-follow/releases/latest/download/MeowFollow-v0.6.0-macos-universal.zip">下载 macOS</a></div>
+<div class="card"><h3>Linux · X11</h3><code>MeowFollow-v0.6.0-linux-x64.tar.gz</code><p>需 libasound2；不支持 Wayland（登录选 Xorg）。macOS / Linux 版尚未真机验证。</p><a class="btn" href="https://github.com/sixtolink/cursor-follow/releases/latest/download/MeowFollow-v0.6.0-linux-x64.tar.gz">下载 Linux</a></div>
+</div></div></section>
+<section><div class="sec"><div class="sec-head"><div class="no">03</div><h2>三步开始</h2><p>不到一分钟。</p></div>
+<div class="steps">
+<div class="step"><b>1</b><span><strong>下载</strong>对应平台的压缩包，解压到任意目录。</span></div>
+<div class="step"><b>2</b><span><strong>双击运行</strong>猫和托盘图标立刻出现，无需安装。</span></div>
+<div class="step"><b>3</b><span><strong>右键托盘</strong>换毛色、调大小速度、设开机自启。</span></div>
+</div></div></section>
+<section id="author"><div class="sec"><div class="sec-head"><div class="no">04</div><h2>联系作者</h2><p>有问题、有想法、想要别的毛色，欢迎来找我。两条链接都是哔哩哔哩官方页面，不跳第三方、不唤起 App。</p></div>
+<div class="author card"><div class="avatar" aria-hidden="true">墨</div><div class="who"><h3>墨夕停</h3><p>哔哩哔哩 UID 21007744 · 喵随 / 歌单 / 直播工具的作者</p></div><div class="author-btns"><a class="btn primary" href="https://message.bilibili.com/#/whisper/mid21007744" target="_blank" rel="noopener">✉️ 私信作者</a><a class="btn" href="https://space.bilibili.com/21007744" target="_blank" rel="noopener">哔哩哔哩空间 ↗</a></div></div></div></section>
+<style>
+.author{flex-direction:row;align-items:center;gap:20px;flex-wrap:wrap}
+.author .avatar{flex:0 0 64px;width:64px;height:64px;border-radius:50%;background:var(--accent);color:#fff;font-weight:800;font-size:26px;display:flex;align-items:center;justify-content:center;border:2px solid var(--ink)}
+.author .who{flex:1 1 240px;min-width:0}.author .who h3{margin:0 0 4px;font-size:20px}.author .who p{margin:0}
+.author-btns{display:flex;gap:12px;flex-wrap:wrap}
+@media(max-width:640px){.author-btns{flex-direction:column;width:100%}.author-btns .btn{width:100%}}
+</style>
+<footer><div>灵感来自 <a href="https://github.com/brocketdesign/cat-cursor">Bitan Paul 的 Cat Cursor</a>，本项目为独立实现，未使用其素材 · 作者 <a href="https://space.bilibili.com/21007744">墨夕停</a>（哔哩哔哩）· <a href="https://github.com/sixtolink/cursor-follow/blob/main/LICENSE">MIT 许可证</a></div><div class="beian"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">浙ICP备2026050194号</a><a href="https://beian.mps.gov.cn/#/query/webSearch?code=33010602014780" target="_blank" rel="noopener noreferrer"><img src="beian.png" alt="公安备案" style="height:16px;vertical-align:-3px;margin:0 4px 0 14px">浙公网安备33010602014780号</a></div></footer>
+</main></body></html>

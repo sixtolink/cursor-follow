@@ -4,6 +4,8 @@ English | [简体中文](README.md)
 
 A little black cat that chases your mouse pointer, with a tiny mouse charm dangling from its collar that lights up on clicks and scrolls. Written in Rust, no installer, no services or drivers; a tray menu holds all settings. Windows ships as a single exe (settings in `MeowFollow.ini` next to it), macOS as `MeowFollow.app`, Linux as a single binary (settings in your user config directory).
 
+**Homepage (live demo · downloads): [meowf.lwertp.com](https://meowf.lwertp.com/)**
+
 ## Download & install
 
 Pick your platform from [Releases](https://github.com/sixtolink/cursor-follow/releases):
