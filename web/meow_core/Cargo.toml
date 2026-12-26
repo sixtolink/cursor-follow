@@ -1,0 +1,18 @@
+# 喵随 WebAssembly 核心：用 #[path] 把根目录 src/ 的纯逻辑模块原样编进来，编成 wasm 给 songlist 网页画板用。
+# 独立 crate（不进根 Cargo.toml 的依赖集合，不并入工作区）；根 crate 仍是桌面版。
+[package]
+name = "meow_core"
+version = "0.1.0"
+edition = "2021"
+description = "喵随 WebAssembly 核心：桌面版的跟随、行为、骨架与矢量猫编成 wasm"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# wasm-bindgen 版本必须与 web/build-wasm.ps1 安装的 wasm-bindgen-cli 完全一致（glue 与 wasm 不匹配会拒绝加载）；
+# 实际版本由 Cargo.lock 锁定，脚本从锁文件读版本号再装 CLI。
+[dependencies]
+wasm-bindgen = "0.2"
+
+[workspace]
