@@ -34,9 +34,15 @@ Rust stable，依赖按平台拆在 `Cargo.toml` 的 target 段（Windows 只有
 - macOS：`cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin`，两次 `lipo -create` 合并成 universal，再按 `.github/workflows/release.yml` 打包 `.app`
 - Linux：`sudo apt install libasound2-dev pkg-config && cargo build --release`（CI 用 ubuntu-22.04 基线，glibc 2.35）
 
-官网：`site/` 是独立静态站点（含 WebAssembly 在线体验画板），部署到杭州 VPS 的 nginx，运行 `site\deploy.ps1` 发布。
+## 网页体验
 
-发版：推一个 `v*` 标签即可，GitHub Actions 三个平台并行编译、打包并发布 Release。
+[官网画板](https://meowf.lwertp.com/)使用 [`web/meow_core`](web/meow_core) 将桌面版的跟随、骨架和绘制逻辑编译为 WebAssembly。GitHub 仓库维护 Rust 应用和这个核心。官网页面由独立的 GitLab 仓库维护，本地检出到 `site/`，构建桌面应用时无需下载站点。
+
+Windows 下运行 `.\web\build-wasm.ps1`，产物默认写入 `site\meow`。只验证核心时可用 `-OutDir .\target\meow` 指定独立输出目录，详见[开发与构建](docs/开发与构建.md)。
+
+## 发版
+
+推送 `v*` 标签后，GitHub Actions 并行编译三个平台的应用，打包并发布 Release。
 
 ## 灵感来源
 

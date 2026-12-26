@@ -1,14 +1,16 @@
 ﻿# 喵随 WebAssembly 核心 · 把 web\meow_core 编成 wasm，产物三文件复制到 -OutDir 并打印大小与 sha256。
-# 用法（仓库根）：.\web\build-wasm.ps1 [-OutDir <目录>]；默认 -OutDir = ..\songlist\public\meow（songlist 仓库，随站点同源发布）。
+# 官网由独立仓库维护，默认写入项目根目录的 site\meow。单独验证可指定 -OutDir .\target\meow。
 # 脚本自己点源 env.ps1（隔离工具链 + rsproxy 镜像）；缺 wasm32-unknown-unknown target 或版本不匹配的 wasm-bindgen-cli 时自动安装到 .tools\rust。
 # 产物：web\meow_core\pkg\meow_core.js / meow_core_bg.wasm / meow_core.d.ts（pkg 已 ignore）。不用 wasm-pack（要 GitHub）。
 param(
-    [string]$OutDir = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'songlist\public\meow')
+    [string]$OutDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'site\meow')
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
+# Resolve relative overrides before env.ps1 and Push-Location change the working directory.
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 $root = Split-Path -Parent $PSScriptRoot                # web\.. = 仓库根
 . (Join-Path $root 'env.ps1')
 $env:CARGO_TARGET_DIR = Join-Path $root 'target'        # 与桌面版共用仓库根 target\（已 ignore）
@@ -63,6 +65,7 @@ try {
     $wasm = Join-Path $env:CARGO_TARGET_DIR 'wasm32-unknown-unknown\release\meow_core.wasm'
     $pkg = Join-Path $crate 'pkg'
     wasm-bindgen --target web --out-dir $pkg $wasm
+    if ($LASTEXITCODE -ne 0) { throw "wasm-bindgen 失败（exit $LASTEXITCODE）" }
 
     # 4. 三文件复制到 -OutDir，打印大小与 sha256
     $files = 'meow_core.js', 'meow_core_bg.wasm', 'meow_core.d.ts'

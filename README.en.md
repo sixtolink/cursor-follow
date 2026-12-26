@@ -34,7 +34,15 @@ Rust stable; dependencies are split per platform in `Cargo.toml`'s target sectio
 - macOS: build both `aarch64-apple-darwin` and `x86_64-apple-darwin`, `lipo -create` them into a universal binary, bundle per `.github/workflows/release.yml`
 - Linux: `sudo apt install libasound2-dev pkg-config && cargo build --release` (CI builds on ubuntu-22.04, glibc 2.35)
 
-Releases: push a `v*` tag; GitHub Actions builds all three platforms in parallel and publishes the Release.
+## Web demo
+
+The [live demo](https://meowf.lwertp.com/) uses [`web/meow_core`](web/meow_core) to compile the desktop app’s movement, rigging and drawing code to WebAssembly. This GitHub repository contains the Rust app and the WebAssembly core. The website lives in a separate GitLab repository, checked out locally under `site/`. Building the desktop app does not require the website.
+
+On Windows, run `.\web\build-wasm.ps1` to write the browser files to `site\meow`. To test the core separately, use `.\web\build-wasm.ps1 -OutDir .\target\meow`. See the [build guide](docs/开发与构建.md) for details.
+
+## Releases
+
+Pushing a `v*` tag starts GitHub Actions builds for all three platforms and publishes a release.
 
 ## Inspiration
 

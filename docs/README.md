@@ -1,7 +1,7 @@
 # cursor-follow 项目文档
 
-- Windows 工作副本：`C:\Users\Administrator\Documents\HomeLab\cursor-follow`
-- 仓库：GitLab `git@github.com:sixtolink/cursor-follow.git`，默认分支 `main`
+- [GitHub 主仓库](https://github.com/sixtolink/cursor-follow) 的 `main` 分支维护桌面程序和 `web/meow_core/`。
+- [官网](https://meowf.lwertp.com/)由独立的 GitLab 仓库维护，本地工作区为 `site/`。验证桌面程序时无需检出官网。
 - 运行：[操作、音效和设置](运行与快捷键.md)；开发：[工具链、精灵和模块](开发与构建.md)；平台层设计：[平台抽象层](架构/平台抽象层.md)
 
 ## 构建（三平台）

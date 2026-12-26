@@ -1,4 +1,4 @@
-# 喵随 WebAssembly 核心：用 #[path] 把根目录 src/ 的纯逻辑模块原样编进来，编成 wasm 给 songlist 网页画板用。
+# 喵随 WebAssembly 核心通过 #[path] 复用根目录 src/ 的纯逻辑模块，供独立官网的体验画板使用。
 # 独立 crate（不进根 Cargo.toml 的依赖集合，不并入工作区）；根 crate 仍是桌面版。
 [package]
 name = "meow_core"
