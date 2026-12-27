@@ -10,7 +10,7 @@ Choose from nine cats in the tray’s **Coat** menu, including the Chinese Li Hu
 
 ## Download & install
 
-Pick your platform from [Releases](https://github.com/sixtolink/cursor-follow/releases):
+Choose your platform on the [download page](https://meowf.lwertp.com/#download). The main links use the Hangzhou server. [GitHub Releases](https://github.com/sixtolink/cursor-follow/releases) hosts the same packages.
 
 | Platform | File | Notes |
 |---|---|---|
@@ -32,7 +32,9 @@ Pick your platform from [Releases](https://github.com/sixtolink/cursor-follow/re
 
 For v0.7.0 and earlier, quit MeowFollow and replace the program once in its original location. Keep `MeowFollow.ini` beside the Windows executable. macOS and Linux continue to use the same per-user configuration.
 
-Starting with v0.8.0, MeowFollow checks for stable releases in the background, verifies the website manifest signature and GitHub archive checksum, then restarts in place with your settings and visibility intact. Automatic updates default to on and respect your previous update preference. Turn off **Auto-update and restart** in the tray for manual confirmation. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar). The tray also links to manual downloads.
+Starting with v0.8.0, MeowFollow checks for stable releases in the background, verifies the website manifest signature and archive checksum, then restarts in place with your settings and visibility intact. Builds from this branch try Hangzhou first and fall back to the same release on GitHub. The published v0.8.0 and v0.8.1 clients download updates from GitHub only. If GitHub is unreachable, use the download page above.
+
+Automatic updates default to on and respect your previous update preference. Turn off **Auto-update and restart** in the tray for manual confirmation. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar). The tray also links to manual downloads.
 
 ## Building
 

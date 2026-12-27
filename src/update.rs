@@ -1,5 +1,5 @@
-//! Check a publisher-signed manifest on the website. Download only the fixed
-//! GitHub asset for this platform. Preparation never changes the running app.
+//! Check a publisher-signed manifest on the website. Both download sources
+//! must serve the exact archive selected by that manifest for this platform.
 mod install;
 mod verify;
 pub use install::{acknowledge, Handoff};
@@ -12,9 +12,12 @@ use std::sync::{
     Mutex,
 };
 
-pub const RELEASE_URL: &str = "https://github.com/sixtolink/cursor-follow/releases/latest";
+pub const RELEASE_URL: &str = "https://meowf.lwertp.com/#download";
 const MANIFEST: &str = "https://meowf.lwertp.com/updates.txt";
-const DOWNLOAD: &str = "https://github.com/sixtolink/cursor-follow/releases/download";
+const DOWNLOADS: [&str; 2] = [
+    "https://dl.lwertp.com/meowfollow",
+    "https://github.com/sixtolink/cursor-follow/releases/download",
+];
 const MAX_PACKAGE: usize = 32 * 1024 * 1024;
 pub static AUTO: AtomicBool = AtomicBool::new(true);
 
@@ -192,6 +195,21 @@ fn decision(release: &Release, automatic: bool, requested: Option<&str>) -> Stat
     }
 }
 
+fn download_package(
+    release: &Release,
+    mut get: impl FnMut(&str, usize) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    for source in DOWNLOADS {
+        let url = format!("{source}/{}/{}", release.tag, release.asset);
+        if let Some(bytes) = get(&url, MAX_PACKAGE) {
+            if verify::sha256(&bytes)? == release.digest {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
 fn fetch(automatic: bool, requested: Option<&str>) -> Option<(Status, Option<install::Prepared>)> {
     let release = parse_manifest(&platform::http_get(MANIFEST, 4096)?)?;
     let progress = decision(&release, automatic, requested);
@@ -215,11 +233,14 @@ fn fetch(automatic: bool, requested: Option<&str>) -> Option<(Status, Option<ins
         state.status = progress.clone();
     }
     platform::post(Event::Update);
-    let url = format!("{DOWNLOAD}/{}/{}", release.tag, release.asset);
-    let bytes = platform::http_get(&url, MAX_PACKAGE)?;
-    if verify::sha256(&bytes)? != release.digest {
-        return None;
-    }
+    let bytes = download_package(&release, |url, limit| {
+        if (automatic && !AUTO.load(Ordering::Relaxed))
+            || STATE.lock().unwrap().status == Status::Closed
+        {
+            return None;
+        }
+        platform::http_get(url, limit)
+    })?;
     if automatic && !AUTO.load(Ordering::Relaxed) {
         return None;
     }
@@ -298,6 +319,39 @@ mod tests {
             r.version = version;
             assert_eq!(decision(&r, true, None), Status::Latest);
             assert_eq!(decision(&r, false, Some(&r.tag)), Status::Latest);
+        }
+    }
+
+    #[test]
+    fn download_prefers_the_mirror_and_retries_only_the_same_package() {
+        let text = include_str!("update/test-v0.7.0.txt").replace("\r\n", "\n");
+        let mut release = parse_manifest(text.as_bytes()).unwrap();
+        let valid = b"expected package".to_vec();
+        release.digest = verify::sha256(&valid).unwrap();
+        let primary = format!("https://dl.lwertp.com/meowfollow/v0.7.0/{}", release.asset);
+        let backup = format!(
+            "https://github.com/sixtolink/cursor-follow/releases/download/v0.7.0/{}",
+            release.asset
+        );
+        assert_eq!(RELEASE_URL, "https://meowf.lwertp.com/#download");
+        for (responses, success) in [
+            (vec![Some(valid.clone())], true),
+            (vec![None, Some(valid.clone())], true),
+            (vec![Some(vec![1]), Some(valid.clone())], true),
+            (vec![None, None], false),
+            (vec![Some(vec![1]), Some(vec![2])], false),
+        ] {
+            let mut expected = [primary.as_str(), backup.as_str()]
+                .into_iter()
+                .zip(responses);
+            let package = download_package(&release, |url, limit| {
+                let (source, response) = expected.next().expect("unexpected extra request");
+                assert_eq!(url, source);
+                assert_eq!(limit, MAX_PACKAGE);
+                response
+            });
+            assert!(expected.next().is_none());
+            assert_eq!(package, success.then(|| valid.clone()));
         }
     }
 
