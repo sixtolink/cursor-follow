@@ -1,7 +1,6 @@
 //! mac/Linux 的 HTTPS GET：minreq + rustls，纯 Rust、无系统库。显式代理只认环境变量
-//! （HTTPS_PROXY / https_proxy / ALL_PROXY / all_proxy，HTTP CONNECT）；没有就直连。5 秒超时，正文最多 1 MiB。
-const LIMIT: usize = 1 << 20;
-const TIMEOUT_SECS: u64 = 5;
+//! （HTTPS_PROXY / https_proxy / ALL_PROXY / all_proxy，HTTP CONNECT）；没有就直连。
+use std::io::Read;
 
 fn proxy_from_env() -> Option<String> {
     ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
@@ -10,18 +9,20 @@ fn proxy_from_env() -> Option<String> {
         .find(|value| !value.trim().is_empty())
 }
 
-pub fn get(url: &str) -> Option<Vec<u8>> {
+pub fn get(url: &str, limit: usize) -> Option<Vec<u8>> {
     let mut request = minreq::get(url)
-        .with_timeout(TIMEOUT_SECS)
-        .with_header("User-Agent", "MeowFollow-update")
-        .with_header("Accept", "application/vnd.github+json");
+        .with_timeout(if limit > 65536 { 90 } else { 10 })
+        .with_max_redirects(4)
+        .with_max_headers_size(65536usize)
+        .with_header("User-Agent", "MeowFollow-update");
     if let Some(proxy) = proxy_from_env() {
         request = request.with_proxy(minreq::Proxy::new(proxy.trim()).ok()?);
     }
-    let response = request.send().ok()?;
-    if response.status_code != 200 { return None; }
-    let body = response.as_bytes();
-    (body.len() <= LIMIT).then(|| body.to_vec())
+    let response = request.send_lazy().ok()?;
+    if response.status_code != 200 || !response.url.starts_with("https://") { return None; }
+    let mut body = Vec::new();
+    Read::take(response, limit as u64 + 1).read_to_end(&mut body).ok()?;
+    (body.len() <= limit).then_some(body)
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! 平台抽象层（docs/架构/平台抽象层.md §3）：主线程独占的 `Desktop`、合成线程用的 `PcmSink`、
+//! 平台抽象层（docs/架构/平台抽象层.md §3）：主线程独占的 `Desktop`、音频线程用的 `PcmSink`、
 //! 事件与类型、工厂函数。Windows 代码在 win.rs，macOS 在 mac.rs，Linux(X11) 在 linux.rs；
 //! `ini.rs`（mac/Linux 的 ini 读写）与 `icon.rs`（托盘头像裁切缩放）三平台共用。
 
@@ -198,12 +198,13 @@ pub(crate) fn take_events() -> Vec<Event> {
     }
 }
 
-/// HTTP GET，返回正文（最多 1 MiB）。Windows 走 WinHTTP（系统代理设置，5 秒超时）；mac/Linux 走纯 Rust 客户端。
-pub fn http_get(url: &str) -> Option<Vec<u8>> {
+/// 有大小上限的 HTTPS GET；清单和安装包使用不同的限额。
+pub fn http_get(url: &str, limit: usize) -> Option<Vec<u8>> {
+    if !url.starts_with("https://") { return None; }
     #[cfg(windows)]
-    { imp::http_get(url) }
+    { imp::http_get(url, limit) }
     #[cfg(not(windows))]
-    { http_unix::get(url) }
+    { http_unix::get(url, limit) }
 }
 
 #[cfg(test)]

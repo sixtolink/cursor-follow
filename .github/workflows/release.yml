@@ -55,11 +55,13 @@ jobs:
           mkdir dist win linux
           cp README.md README.en.md LICENSE win/
           cp README.md README.en.md LICENSE linux/
+          cp sounds/README.md win/SOUNDS.md
+          cp sounds/README.md linux/SOUNDS.md
           install -m755 artifacts/MeowFollow-windows-x64/swallow-follow.exe win/MeowFollow.exe
           install -m755 artifacts/MeowFollow-linux-x64/swallow-follow linux/MeowFollow
           test -s win/MeowFollow.exe && test -s linux/MeowFollow || exit 1
           (cd win && zip -q "../dist/MeowFollow-$TAG-win-x64.zip" ./*)
-          tar -czf "dist/MeowFollow-$TAG-linux-x64.tar.gz" -C linux MeowFollow README.md README.en.md LICENSE
+          tar -czf "dist/MeowFollow-$TAG-linux-x64.tar.gz" -C linux MeowFollow README.md README.en.md LICENSE SOUNDS.md
           cp artifacts/MeowFollow-macos-universal/MeowFollow-macos-universal.zip "dist/MeowFollow-$TAG-macos-universal.zip"
           git -c core.autocrlf=true archive --format=zip -o "dist/Xiaoyugan-cursors-$TAG.zip" HEAD:cursors
           (cd dist

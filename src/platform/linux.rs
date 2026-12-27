@@ -503,7 +503,7 @@ pub fn open_url(url: &str) {
     }
 }
 
-/// 在合成线程调用；无音频设备 → None。
+/// 在音频线程调用；无音频设备 → None。
 pub fn pcm_sink() -> Option<Box<dyn PcmSink>> { unix_audio::sink() }
 
 #[cfg(test)]

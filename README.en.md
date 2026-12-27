@@ -23,10 +23,16 @@ Pick your platform from [Releases](https://github.com/sixtolink/cursor-follow/re
 ## Behaviour
 
 - Idle: sits, swishes its tail, blinks, twitches its ears; moving the mouse makes it run after the pointer and turn to face the direction of travel.
-- Left click: crouches to pounce. Right click: sits up alert. Middle click: jumps. Wheel: pricks up its ears. Soft meows and purrs (mutable from the tray).
+- Left click: crouches to pounce. Right click: sits up alert. Middle click: jumps. Wheel: pricks up its ears. [Real cat recordings](sounds/README.md) play offline. Adjust the volume or mute them in the tray.
 - The mouse charm lights the pressed button in vermilion and animates a real-direction arrow when you scroll.
 - Hotkeys: `Ctrl+Alt+Shift+S` show/hide (`Control+Option+Command+S` on macOS), `Ctrl+Alt+Shift+Q` quit. Tray menu: visibility, charm, size, follow speed, coat, volume, start at login, language, check for updates, quit.
 - Platform differences: replacing the system pointer and restoring default pointers are Windows-only. The macOS and Linux builds are **compiled and unit-tested but not yet verified on real machines** — feedback welcome.
+
+## Updates and settings
+
+For v0.7.0 and earlier, quit MeowFollow and replace the program once in its original location. Keep `MeowFollow.ini` beside the Windows executable. macOS and Linux continue to use the same per-user configuration.
+
+Starting with v0.8.0, MeowFollow checks for stable releases in the background, verifies the website manifest signature and GitHub archive checksum, then restarts in place with your settings and visibility intact. Automatic updates default to on and respect your previous update preference. Turn off **Auto-update and restart** in the tray for manual confirmation. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar). The tray also links to manual downloads.
 
 ## Building
 

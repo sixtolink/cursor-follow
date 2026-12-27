@@ -48,15 +48,19 @@ pub fn warn_hook() -> &'static str { pick("无法启动鼠标事件或动画计�
 pub fn warn_pointer() -> &'static str { pick("无法切换猫咪指针，已停用替代模式。可在 Windows 鼠标设置中重新应用原指针方案。", "Could not switch to the cat pointer; replacement mode is off. Re-apply your original pointer scheme in Windows mouse settings.") }
 pub fn warn_tray() -> &'static str { pick("托盘不可用，未替代指针。", "Tray unavailable; pointer not replaced.") }
 pub fn restore_question() -> &'static str { pick("把系统指针恢复为 Windows 默认？\n\n当前的指针方案会被替换（文件不会删除，可以重新装回）。", "Restore Windows default pointers?\n\nYour current pointer scheme will be replaced (files are kept, you can reinstall it).") }
-pub fn cli_help() -> &'static str { pick("喵随 MeowFollow 0.5 · 右键托盘选猫和设置音效，Ctrl+Alt+Shift+S 显隐，Ctrl+Alt+Shift+Q 退出", "MeowFollow 0.5 · right-click the tray icon for cats and settings, Ctrl+Alt+Shift+S show/hide, Ctrl+Alt+Shift+Q quit") }
+pub fn cli_help() -> &'static str { pick("喵随 MeowFollow · 右键托盘选猫和设置音效，Ctrl+Alt+Shift+S 显隐，Ctrl+Alt+Shift+Q 退出", "MeowFollow · right-click the tray icon for cats and settings, Ctrl+Alt+Shift+S show/hide, Ctrl+Alt+Shift+Q quit") }
 
 pub fn update_check() -> &'static str { pick("检查更新", "Check for updates") }
-pub fn update_auto() -> &'static str { pick("自动检查更新", "Check for updates automatically") }
+pub fn update_auto() -> &'static str { pick("自动更新（下载并重启）", "Auto-update and restart") }
 pub fn update_latest() -> &'static str { pick("已是最新版本", "Up to date") }
-pub fn update_failed() -> &'static str { pick("检查失败，点此重试", "Check failed — click to retry") }
-pub fn update_title() -> &'static str { pick("喵随有新版本", "MeowFollow update") }
-pub fn update_new_menu(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("发现新版本 {v}，点击打开下载页") } else { format!("New version {v} — click to open") } }
-pub fn update_new_tip(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("发现新版本 {v}。右键托盘菜单可打开下载页。") } else { format!("Version {v} is available. Open the download page from the tray menu.") } }
+pub fn update_failed() -> &'static str { pick("更新失败，点此重试", "Update failed — retry") }
+pub fn update_checking() -> &'static str { pick("正在检查更新…", "Checking for updates…") }
+pub fn update_manual() -> &'static str { pick("无法安装，点此重试", "Cannot install — retry") }
+pub fn update_reverted() -> &'static str { pick("新版未能启动，已恢复原版本。", "The update could not start. The previous version was restored.") }
+pub fn update_new_menu(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("安装 {v} 并重启") } else { format!("Install {v} and restart") } }
+pub fn update_progress(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("正在下载并验证 {v}…") } else { format!("Downloading and verifying {v}…") } }
+pub fn downloads() -> &'static str { pick(concat!("下载页 · 当前 v", env!("CARGO_PKG_VERSION")), concat!("Downloads · Current v", env!("CARGO_PKG_VERSION"))) }
+
 
 #[cfg(test)]
 mod tests {

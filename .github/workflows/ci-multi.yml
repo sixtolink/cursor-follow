@@ -128,6 +128,8 @@ jobs:
           PLIST
           sed -i '' "s/VERSION/$ver/g" MeowFollow.app/Contents/Info.plist
           # ad-hoc 签名：SMAppService 登录项需要稳定的代码身份；Gatekeeper 仍会拦隔离包，用户需右键「打开」。
+          mkdir -p MeowFollow.app/Contents/Resources
+          cp sounds/README.md MeowFollow.app/Contents/Resources/SOUNDS.md
           codesign --force --sign - MeowFollow.app
           ditto -c -k --keepParent MeowFollow.app dist/MeowFollow-macos-universal.zip
           lipo dist/swallow-follow -verify_arch arm64 x86_64
@@ -152,7 +154,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu
       # cpal 的 ALSA 后端链接时需要 libasound（pkg-config 找）；x11rb / ksni / global-hotkey 都是纯 Rust，不需要系统库。
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config openssl
       - name: Test
         shell: bash
         run: |

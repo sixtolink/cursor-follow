@@ -25,6 +25,7 @@ if ($LASTEXITCODE) { throw 'Web tests failed' }
 & .\web\build-wasm.ps1 -OutDir .\target\meow
 if ($LASTEXITCODE) { throw 'Web build failed' }
 if (-not $Publish) { Write-Host "Checks passed for $tag. No tag pushed."; return }
+& .\web\sign-update.ps1
 
 $remote = Invoke-ReleaseGit remote get-url --push origin
 if ($remote -notmatch '^(git@github\.com:|https://github\.com/)sixtolink/cursor-follow(\.git)?$') {

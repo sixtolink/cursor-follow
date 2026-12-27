@@ -34,6 +34,7 @@ const ID_SIZE0: MenuId = 10;
 const ID_SPEED0: MenuId = 20;
 const ID_VOL0: MenuId = 30;
 const ID_COAT0: MenuId = 40;
+const ID_RELEASES: MenuId = 60;
 const ID_LANG0: MenuId = 50;
 static COAT: AtomicI32 = AtomicI32::new(0);
 const SIZES: [i32; 5] = [64, 96, 128, 176, 224];
@@ -89,14 +90,18 @@ fn menu_model() -> Vec<MenuItem> {
     let lg = i18n::current();
     v.push(MenuItem::Sub { label: i18n::language().into(), items: vec![
         item(ID_LANG0, i18n::lang_auto(), lg == 0), item(ID_LANG0 + 1, "中文", lg == 1), item(ID_LANG0 + 2, "English", lg == 2)] });
-    let label = match update::STATE.load(Relaxed) {
-        update::LATEST => i18n::update_latest().to_string(),
-        update::FAILED => i18n::update_failed().to_string(),
-        update::NEW => update::VER.lock().ok().and_then(|g| g.clone()).map(|v| i18n::update_new_menu(&v)).unwrap_or_else(|| i18n::update_check().to_string()),
-        _ => i18n::update_check().to_string(),
+    let label = match update::status() {
+        update::Status::Latest => i18n::update_latest().into(),
+        update::Status::Failed => i18n::update_failed().into(),
+        update::Status::Checking => i18n::update_checking().into(),
+        update::Status::Available(tag) => i18n::update_new_menu(&tag),
+        update::Status::Downloading(tag) => i18n::update_progress(&tag),
+        update::Status::Manual => i18n::update_manual().into(),
+        _ => i18n::update_check().into(),
     };
     v.push(item(ID_UPDATE_CHECK, label, false));
     v.push(item(ID_UPDATE_AUTO, i18n::update_auto(), update::AUTO.load(Relaxed)));
+    v.push(item(ID_RELEASES, i18n::downloads(), false));
     v.push(MenuItem::Separator);
     v.push(item(ID_AUTOSTART, i18n::autostart(), AUTOSTART.load(Relaxed)));
     if pointer { v.push(item(ID_RESTORE, i18n::restore(), false)); }
@@ -209,8 +214,13 @@ fn handle_command(d: &mut dyn Desktop, audio: &mut sound::Audio, s: &mut Sync, i
             PREVIEW.store(on, Relaxed);
         }
         ID_PAD => { let v = !SHOW_PAD.load(Relaxed); SHOW_PAD.store(v, Relaxed); d.set_setting("mousepad", v as i32); }
-        ID_UPDATE_AUTO => { let v = !update::AUTO.load(Relaxed); update::AUTO.store(v, Relaxed); d.set_setting("updatecheck", v as i32); }
-        ID_UPDATE_CHECK => { if update::STATE.load(Relaxed) == update::NEW { platform::open_url(update::RELEASE_URL); } else { update::spawn_check(); } }
+        ID_UPDATE_AUTO => {
+            let enabled = !update::AUTO.fetch_xor(true, Relaxed);
+            d.set_setting("updatecheck", enabled as i32);
+            if enabled { update::check(true); }
+        }
+        ID_UPDATE_CHECK => update::check(update::AUTO.load(Relaxed)),
+        ID_RELEASES => platform::open_url(update::RELEASE_URL),
         ID_AUTOSTART => {
             let on = !AUTOSTART.load(Relaxed);
             if d.set_autostart(on) { AUTOSTART.store(on, Relaxed); d.set_setting("autostart", on as i32); } else { platform::alert(i18n::warn_autostart()); }
@@ -274,6 +284,7 @@ struct App {
     pad_since: i64,
     pad_id: u8,
     clock: Instant,
+    handoff: Option<update::Handoff>,
     last_update_check: Instant,
 }
 
@@ -288,16 +299,24 @@ impl App {
             rig: rig::Rig::default(), canvas: canvas::Canvas::new(layout.size), pendant: overlay::Pendant::default(),
             kind: COAT.load(Relaxed), last_paint: None, last_state: u8::MAX, last_yaw: 0., last_pad: None,
             was_visible: false, was_audible: false, key_down: None, wheel_end: 0, wheel_dir: 0, pad_since: 0, pad_id: 100,
-            clock: Instant::now(), last_update_check: Instant::now(),
+            handoff: None, clock: Instant::now(), last_update_check: Instant::now(),
         }
     }
 
     fn size_px(&self) -> i32 { (SIZE_PX.load(Relaxed) as f32 * self.dpi).round() as i32 }
 
-    fn run(&mut self, d: &mut dyn Desktop) {
-        warn(sync_state(d, &mut self.audio, &mut self.sync, false));
-        if update::AUTO.load(Relaxed) {
-            std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(8)); update::spawn_check(); });
+    fn run(&mut self, d: &mut dyn Desktop, updated: bool, rollback: bool) {
+        let warning = sync_state(d, &mut self.audio, &mut self.sync, false);
+        if updated {
+            if warning.is_some() { return; }
+            update::acknowledge();
+        } else {
+            warn(warning);
+        }
+        if rollback {
+            d.notify(i18n::app(), i18n::update_reverted());
+        } else if update::AUTO.load(Relaxed) {
+            std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(8)); update::check(true); });
         }
         d.run(&mut |d: &mut dyn Desktop, ev: Event| self.on_event(d, ev));
     }
@@ -321,8 +340,9 @@ impl App {
             Event::Hotkey(2) => { quit(d, &mut self.audio, &mut self.sync); return Flow::Exit; }
             Event::Hotkey(_) => {} // 只注册了 1/2；其它 id 忽略（现状 match wp { 1 => …, 2 => …, _ => {} }）
             Event::Update => {
-                if update::STATE.load(Relaxed) == update::NEW {
-                    if let Some(v) = update::VER.lock().ok().and_then(|g| g.clone()) { d.notify(i18n::update_title(), &i18n::update_new_tip(&v)); }
+                if let Some(next) = update::activate() {
+                    self.handoff = Some(next);
+                    return Flow::Exit;
                 }
             }
         }
@@ -354,7 +374,7 @@ impl App {
         }
         if update::AUTO.load(Relaxed) && self.last_update_check.elapsed().as_secs() > 86400 {
             self.last_update_check = Instant::now();
-            update::spawn_check();
+            update::check(true);
         }
         let audible = SOUND.load(Relaxed);
         if !audible && self.was_audible { self.audio.stop(); }
@@ -436,7 +456,11 @@ impl App {
 }
 
 fn main() {
-    match std::env::args().nth(1).as_deref() {
+    let arg = std::env::args().nth(1);
+    let updated = matches!(arg.as_deref(), Some("--after-update" | "--after-update-hidden"));
+    let rollback = matches!(arg.as_deref(), Some("--update-rollback" | "--update-rollback-hidden"));
+    match arg.as_deref() {
+        Some("--after-update-hidden" | "--update-rollback-hidden") => VISIBLE.store(false, Relaxed),
         #[cfg(windows)]
         Some("--cursor-guard") => return pointer::guard(),
         #[cfg(not(windows))]
@@ -452,10 +476,11 @@ fn main() {
     i18n::init(0, platform::system_prefers_chinese());
     let mut desktop = match platform::desktop(&tray_frame(), SPR as u32, SPR as u32, i18n::app()) {
         Ok(d) => d,
-        Err(platform::InitError::TrayUnavailable) => { platform::alert(i18n::warn_tray()); return; } // 现状
+        Err(platform::InitError::TrayUnavailable) => { if !updated { platform::alert(i18n::warn_tray()); } return; } // 现状
         Err(e) => { eprintln!("{e}"); std::process::exit(1); } // Wayland / 无合成器 / 无 DISPLAY
     };
     load_settings(&mut *desktop);
+    if rollback { update::rolled_back(); }
     let tip_before = i18n::app();
     i18n::init(LANG.load(Relaxed), desktop.system_prefers_chinese());
     // 托盘头像和提示已经随 NIM_ADD 加齐，只有 ini 里的花色 / 语言与默认不同时才改一次。
@@ -464,9 +489,17 @@ fn main() {
     desktop.set_menu(menu_model());
     register_hotkeys(&mut *desktop);
     let mut app = App::new(&*desktop);
-    app.run(&mut *desktop);
+    app.run(&mut *desktop, updated, rollback);
+    update::close();
+    let hidden = !VISIBLE.load(Relaxed);
     // handler 返回 Exit（菜单 / 热键）或平台自行结束（WM_CLOSE / WM_ENDSESSION）都在这里收尾：停输入、停声音、还原指针。
     quit(&mut *desktop, &mut app.audio, &mut app.sync);
+    if let Some(next) = app.handoff.take() {
+        drop(app);
+        drop(desktop);
+        drop(_instance);
+        next.restart(hidden);
+    }
 }
 
 #[cfg(test)]
@@ -558,6 +591,7 @@ mod tests {
         let all = ids(&menu_model());
         assert!(!all.contains(&ID_POINTER) && !all.contains(&ID_RESTORE));
         assert!(all.contains(&ID_TOGGLE) && all.contains(&ID_UPDATE_CHECK) && all.contains(&ID_QUIT));
+        assert!(all.contains(&ID_UPDATE_AUTO) && all.contains(&ID_RELEASES));
         SUPPORTS_POINTER_REPLACE.store(true, Relaxed);
         let all = ids(&menu_model());
         assert!(all.contains(&ID_POINTER) && all.contains(&ID_RESTORE));

@@ -525,34 +525,41 @@ pub fn open_url(url: &str) {
     unsafe { ShellExecuteW(0, wide("open").as_ptr(), wide(url).as_ptr(), null(), null(), SW_SHOWNORMAL); }
 }
 
-/// WinHTTP GET，5 秒超时，走系统代理设置；只接受 https://host/path，正文最多 1 MiB。
-pub fn http_get(url: &str) -> Option<Vec<u8>> {
+/// WinHTTP 默认禁止 HTTPS 降级；非 200、超时、截断或超出预算均视为失败。
+pub fn http_get(url: &str, limit: usize) -> Option<Vec<u8>> {
     let rest = url.strip_prefix("https://")?;
     let (host, path) = rest.split_once('/')?;
     let path = format!("/{path}");
     unsafe {
-        let session = WinHttpOpen(wide("MeowFollow-update").as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, std::ptr::null(), std::ptr::null(), 0);
+        let session = WinHttpOpen(wide("MeowFollow-update").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, std::ptr::null(), std::ptr::null(), 0);
         if session == Default::default() { return None; }
-        WinHttpSetTimeouts(session, 5000, 5000, 5000, 5000);
+        WinHttpSetTimeouts(session, 5000, 10000, 10000, 15000);
         let connect = WinHttpConnect(session, wide(host).as_ptr(), 443, 0);
         if connect == Default::default() { WinHttpCloseHandle(session); return None; }
-        let request = WinHttpOpenRequest(connect, wide("GET").as_ptr(), wide(&path).as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), WINHTTP_FLAG_SECURE);
+        let request = WinHttpOpenRequest(connect, wide("GET").as_ptr(), wide(&path).as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH);
         let ok = request != Default::default() && WinHttpSendRequest(request, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, 0) != 0 && WinHttpReceiveResponse(request, std::ptr::null_mut()) != 0;
-        let mut body: Vec<u8> = Vec::new();
-        let mut too_big = false;
-        if ok {
-            loop {
-                let mut avail: u32 = 0;
-                if WinHttpQueryDataAvailable(request, &mut avail) == 0 || avail == 0 { break; }
-                let mut buf = vec![0u8; avail as usize]; let mut read: u32 = 0;
-                if WinHttpReadData(request, buf.as_mut_ptr() as _, avail, &mut read) == 0 || read == 0 { break; }
-                body.extend_from_slice(&buf[..read as usize]);
-                if body.len() > 1 << 20 { too_big = true; break; }
+        let result = (|| {
+            let mut status = 0u32;
+            let mut size = size_of::<u32>() as u32;
+            if !ok || WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                null(), (&mut status as *mut u32).cast(), &mut size, null_mut()) == 0 || status != 200 {
+                return None;
             }
-        }
+            let mut body = Vec::new();
+            let mut buf = [0u8; 16384];
+            let started = std::time::Instant::now();
+            loop {
+                let mut read = 0;
+                if started.elapsed().as_secs() > 90 ||
+                    WinHttpReadData(request, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) == 0 { return None; }
+                if read == 0 { return Some(body); }
+                if body.len() + read as usize > limit { return None; }
+                body.extend_from_slice(&buf[..read as usize]);
+            }
+        })();
         if request != Default::default() { WinHttpCloseHandle(request); }
         WinHttpCloseHandle(connect); WinHttpCloseHandle(session);
-        (ok && !too_big).then_some(body)
+        result
     }
 }
 
@@ -632,6 +639,24 @@ pub fn wave(pcm: &[i16], rate: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_settings_follow_the_directory_and_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("喵随 portable {}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let ini = dir.join("MeowFollow.ini");
+        let exe = dir.join("我的猫.exe");
+        let data = b"[cat]\r\ncoat=8\r\nvolume=70\r\nsound=0\r\nupdatecheck=0\r\nsize=176\r\nlang=2\r\ncustom=58\r\n";
+        std::fs::write(&ini, data).unwrap();
+        for program in [exe, dir.join("MeowFollow.exe")] {
+            for (key,value) in [("coat",8),("volume",70),("sound",0),("updatecheck",0),("size",176),("lang",2),("custom",58)] {
+                assert_eq!(ini_get(&program,key,-1),value);
+            }
+        }
+        assert_eq!(std::fs::read(&ini).unwrap(),data);
+        std::fs::remove_file(ini).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn in_memory_wave_header_and_samples_agree() {

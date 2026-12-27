@@ -1,6 +1,6 @@
 [package]
 name = "swallow-follow"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "喵随：会追逐、拍爪、撒娇和打盹的有声桌面猫咪指针"
 
@@ -11,8 +11,11 @@ windows-sys = { version = "0.52", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_System_SystemInformation",
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",
+  "Win32_Storage_FileSystem",
   "Win32_System_Registry",
   "Win32_System_WindowsProgramming",
   "Win32_UI_Shell",
@@ -25,7 +28,7 @@ windows-sys = { version = "0.52", features = [
 
 # macOS：objc2 各 crate 的 feature 名即头文件名；关掉默认特性，只开平台层用到的头文件（§4.1）。
 # global-hotkey 在 Windows 上不用（保留 RegisterHotKey，行为不变），cpal 只给 mac/Linux 的 PcmSink。
-# minreq 是纯 Rust 的 HTTPS 客户端（rustls），只给 update.rs 在 mac/Linux 上读 GitHub releases/latest；Windows 走 WinHTTP。
+# minreq 是纯 Rust 的 HTTPS 客户端（rustls），供 mac/Linux 下载官网签名清单及 GitHub 安装包；Windows 走 WinHTTP。
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
