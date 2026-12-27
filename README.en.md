@@ -2,9 +2,11 @@ English | [简体中文](README.md)
 
 # MeowFollow (cursor-follow)
 
-A little black cat that chases your mouse pointer, with a tiny mouse charm dangling from its collar that lights up on clicks and scrolls. Written in Rust, no installer, no services or drivers; a tray menu holds all settings. Windows ships as a single exe (settings in `MeowFollow.ini` next to it), macOS as `MeowFollow.app`, Linux as a single binary (settings in your user config directory).
+A desktop cat that chases your mouse pointer, with a tiny mouse charm dangling from its collar that lights up on clicks and scrolls. Written in Rust, no installer, no services or drivers; a tray menu holds all settings. Windows ships as a single exe (settings in `MeowFollow.ini` next to it), macOS as `MeowFollow.app`, Linux as a single binary (settings in your user config directory).
 
 **Homepage (live demo · downloads): [meowf.lwertp.com](https://meowf.lwertp.com/)**
+
+Choose from nine cats in the tray’s **Coat** menu, including the Chinese Li Hua and Maine Coon. [Preview all nine coats](sprites/preview.png).
 
 ## Download & install
 
@@ -31,7 +33,7 @@ Pick your platform from [Releases](https://github.com/sixtolink/cursor-follow/re
 Rust stable; dependencies are split per platform in `Cargo.toml`'s target sections (Windows only pulls `windows-sys`):
 
 - Windows: `cargo build --release` (the dev setup keeps its toolchain isolated under `.tools\rust` — dot-source `.\env.ps1` first)
-- macOS: build both `aarch64-apple-darwin` and `x86_64-apple-darwin`, `lipo -create` them into a universal binary, bundle per `.github/workflows/release.yml`
+- macOS: build both `aarch64-apple-darwin` and `x86_64-apple-darwin`, `lipo -create` them into a universal binary, bundle per `.github/workflows/ci-multi.yml`
 - Linux: `sudo apt install libasound2-dev pkg-config && cargo build --release` (CI builds on ubuntu-22.04, glibc 2.35)
 
 ## Web demo
@@ -42,7 +44,7 @@ On Windows, run `.\web\build-wasm.ps1` to write the browser files to `site\meow`
 
 ## Releases
 
-Pushing a `v*` tag starts GitHub Actions builds for all three platforms and publishes a release.
+Run `.\release.ps1` for local checks. Use `.\release.ps1 -Publish` on a clean, synchronized main branch to push the version tag. GitHub Actions verifies all three platforms and publishes four packages with `SHA256SUMS`. See the [release guide](docs/发版与官网同步.md).
 
 ## Inspiration
 

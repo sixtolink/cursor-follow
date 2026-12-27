@@ -4,6 +4,8 @@
 - [官网](https://meowf.lwertp.com/)由独立的 GitLab 仓库维护，本地工作区为 `site/`。验证桌面程序时无需检出官网。
 - 运行：[操作、音效和设置](运行与快捷键.md)；开发：[工具链、精灵和模块](开发与构建.md)；平台层设计：[平台抽象层](架构/平台抽象层.md)
 
+- [发版与官网同步](发版与官网同步.md)
+
 ## 构建（三平台）
 
 `cargo build --release --locked` 三平台同一命令；平台依赖按 target 拆在 `Cargo.toml` 的 `[target.'cfg(target_os = …)']` 段，Windows 仍只有 `windows-sys` 一个依赖。CI（`.github/workflows/ci-multi.yml`）每次推送跑三平台：Windows `swallow-follow.exe`；macOS universal 二进制 + 最小 `MeowFollow.app`（ad-hoc 签名）；Linux 二进制按 ubuntu-22.04（glibc 2.35）基线编译；Ubuntu job 还在 Xvfb + xcompmgr 下冒烟（进程活过 3 秒、第二实例以 0 退出）。
@@ -20,4 +22,4 @@ cargo test --locked --offline
 cargo build --release --locked --offline
 ```
 
-运行 `bin\MeowFollow.exe`，切换七种猫，检查[实时矢量预览](../sprites/preview.png)对应的花色。绕着小猫画圈应原地转身，甩远时追跑或跳扑，停止后不回弹。检查拖动、滚轮、左右键、睡醒与静音；隐藏时恢复原指针，重新显示时恢复圆点。独立指针皮肤见 [cursors](../cursors/README.md)。
+运行 `bin\MeowFollow.exe`，切换九种猫，检查[实时矢量预览](../sprites/preview.png)对应的花色。绕着小猫画圈应原地转身，甩远时追跑或跳扑，停止后不回弹。检查拖动、滚轮、左右键、睡醒与静音；隐藏时恢复原指针，重新显示时恢复圆点。独立指针皮肤见 [cursors](../cursors/README.md)。

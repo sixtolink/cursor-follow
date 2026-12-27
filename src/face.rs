@@ -1,6 +1,6 @@
 //! 局部坐标的猫脸。皮毛按纬线贴在头部轮廓上，五官和耳朵共用同一个转角。
 use crate::canvas::Canvas;
-use crate::cat::Coat;
+use crate::cat::{Coat, LI_HUA, MAINE_COON};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 type Pt = (f32, f32);
@@ -85,6 +85,7 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32) {
         1 | 3 => (0.90, 1.10),
         2 => (1.04, 0.86),
         6 => (1.08, 1.03),
+        MAINE_COON => (1.02, 1.09),
         _ => (1., 1.),
     };
     // 与眼鼻共用略压缩的侧向透视，到侧面时仍能看到远耳；转入背面时自然交叠。
@@ -93,12 +94,22 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32) {
     let lean = 4.4 * side * front;
     let mut q = p.local(x, -10., sx, height + 0.10 * depth, flick.clamp(-0.4, 0.4));
     let fur = match coat.kind {
-        3 | 6 => coat.stripe,
+        3 | 6 | MAINE_COON => coat.stripe,
+        LI_HUA => coat.shade,
         4 if side < 0. => coat.stripe,
         4 => coat.shade,
         _ => coat.fur,
     };
     q.poly(fur, [(-12., 8.), (-11., -4.), (-8.7, -11.), (lean-5., -19.), (lean-2., -21.8), (lean, -22.2), (lean+2., -21.8), (lean+5., -19.), (8.7, -11.), (11., -4.), (12., 8.)]);
+    if coat.kind == MAINE_COON {
+        // 耳尖毛束跟随耳根摆动，跳扑和翻滚接近画布边缘时收短。
+        let (u,v) = q.point((lean,-21.));
+        let room = u.min(128.-u).min(v).min(128.-v);
+        let tip = ((room-3.)/1.45).clamp(0.,7.);
+        let dir = side * front;
+        q.poly(fur, [(lean-4.,-18.),(lean-1.8,-22.),(lean+dir*3.,-21.-tip),
+            (lean+dir*2.,-21.),(lean+4.,-18.)]);
+    }
     let open = smooth((front + 0.45 + 0.30 * depth) / 1.2);
     let lip = mix(fur, coat.ink, 0.11+0.24*open);
     q.poly(lip, [(-9., 0.), (lean-2.6, -15.), (lean, -17.7), (lean+2.6, -15.), (9., 0.)]);
@@ -107,6 +118,9 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32) {
         let dx = lean * 0.24;
         inner.poly(coat.inner, [(-8.-lean*0.6, 9.), (dx-2.2, -5.6), (dx, -7.5), (dx+2.2, -5.6), (8.-lean*0.6, 9.)]);
         inner.line(mix(coat.inner, coat.ink, 0.32), 1.45 * open, [(0., -2.), (-side, 0.), (-side*1.4, 3.)]);
+        if coat.kind == MAINE_COON {
+            inner.poly(coat.light, [(-7.,7.),(-4.,0.),(-2.,4.),(0.,-2.),(1.,4.),(5.,0.),(7.,8.)]);
+        }
     }
 }
 
@@ -177,7 +191,17 @@ impl Head {
             shape[i] = p.point((-w, y));
             shape[last - i] = p.point((w, y));
         }
-        if coat.kind == 6 {
+        if coat.kind == MAINE_COON {
+            // 两层向外挑的颊鬃，保留方形下巴。
+            for side in [-1.,1.] {
+                let spread = 0.94 - 0.06 * side * self.angle.sin();
+                let mut tuft = p.local(22.*side,0.,side*spread,1.,0.);
+                tuft.poly(coat.shade, [(0.,-10.),(8.,-6.),(16.,-1.),(11.,1.),(17.,9.),
+                    (10.,8.),(15.,17.),(8.,15.),(8.,23.),(-5.,20.),(-12.,12.)]);
+                tuft.poly(coat.light, [(0.,2.),(12.,9.),(7.,9.),(10.,17.),(4.,14.),
+                    (3.,23.),(-7.,21.),(-8.,14.)]);
+            }
+        } else if coat.kind == 6 {
             // 在头部坐标系内顺着颊骨向外垂，远侧的毛束随视角缩短。
             for side in [-1., 1.] {
                 let spread = 0.93 - 0.06 * side * self.angle.sin();
@@ -193,6 +217,30 @@ impl Head {
         let shadow = mix(coat.fur, coat.ink, 0.11);
         p.poly(shadow, [(-27.,18.), (-16.,21.), (0.,22.), (16.,21.), (27.,18.), (22.,21.), (17.,23.), (12.,24.5), (7.,25.5), (0.,26.), (-7.,25.5), (-12.,24.5), (-17.,23.), (-22.,21.)]);
         match coat.kind {
+            LI_HUA => {
+                // 额头的 M 分两笔投影；斜眼线、颊纹和后脑纹跨过侧脸。
+                for s in [-1.,1.] {
+                    let stripe = |rows: [(f32,f32,f32);4]| rows.map(|(y,a,b)|
+                        if s > 0. { (y,a,b) } else { (y,-b,-a) });
+                    self.patch(p,0.,coat.stripe,&stripe([(-22.,0.46,0.74),(-17.,0.18,0.56),
+                        (-12.,-0.05,0.24),(-8.,-0.04,0.05)]));
+                    self.patch(p,0.,coat.stripe,&stripe([(-22.,0.5,0.84),(-17.,0.43,0.69),
+                        (-12.,0.48,0.65),(-8.,0.62,0.65)]));
+                    self.patch(p,0.,coat.stripe,&stripe([(-10.,1.47,1.7),(-5.,0.99,2.02),
+                        (-1.,0.62,1.42),(1.,0.59,0.75)]));
+                    self.patch(p,0.,coat.stripe,&stripe([(1.,1.9,2.08),(4.,1.04,1.96),
+                        (6.,0.68,1.75),(8.,1.33,1.43)]));
+                    self.patch(p,PI+s*0.46,coat.stripe,&[(-23.,-0.22,0.22),(-16.,-0.18,0.18),(1.,0.,0.)]);
+                }
+                self.patch(p,PI,coat.stripe,&[(-23.,-0.14,0.14),(-13.,-0.12,0.12),(7.,0.,0.)]);
+            }
+            MAINE_COON => {
+                self.blaze(p,coat.stripe,&[(-23.,0.86),(-17.,0.58),(-14.,0.18),(-7.,0.)]);
+                for s in [-1.,1.] {
+                    self.patch(p,s*0.56,coat.light,&[(-13.,0.,0.),(-10.,-0.31,0.31),(-7.,-0.13,0.13)]);
+                    self.patch(p,s*1.49,coat.shade,&[(-9.,0.,0.),(-3.,-0.64,0.64),(5.,-0.65,0.65),(9.,0.,0.)]);
+                }
+            }
             0 => {
                 // 三道额纹、后脑的长条纹、太阳穴的短虎斑。
                 for j in [-1.0_f32, 0., 1.] {
@@ -232,6 +280,9 @@ impl Head {
             _ => {}
         }
         match coat.kind {
+            LI_HUA => self.blaze(p,coat.bib,&[(5.,0.04),(8.,0.36),(11.,0.56),(15.,0.67),(20.,0.60),(24.,0.55)]),
+            MAINE_COON => self.blaze(p,coat.bib,&[(3.,0.06),(6.,0.33),(9.,0.52),(16.,0.59),
+                (21.,0.71),(24.,0.90),(26.,1.3)]),
             1 | 2 => {
                 let width = if coat.kind == 2 { 0.79 } else { 0.57 };
                 self.blaze(p, coat.bib, &[(4.,0.), (6.,0.32), (10.,width-0.04), (14.,width), (17.,width-0.14), (19.,0.27), (20.,0.)]);
@@ -241,6 +292,14 @@ impl Head {
                 let (top, w) = match coat.kind { 6 => (-16., 0.28), 5 => (-7., 0.19), _ => (-4., 0.14) };
                 self.blaze(p, coat.bib, &[(top,0.), (3., w), (6.,w+0.06), (8.,0.39), (9.,0.64), (10.,0.91), (12.,1.16), (15.,1.23), (18.,1.25), (21.,1.28), (23.,1.28), (24.5,1.27), (25.5,1.25), (26.,1.2)]);
             }
+        }
+        if coat.kind == MAINE_COON {
+            for side in [-1.,1.] {
+                let mut tuft = p.local(0.,0.,side,1.,0.);
+                tuft.poly(coat.light, [(13.,16.),(24.,11.),(33.,15.),(27.,16.),
+                    (31.,23.),(22.,20.),(20.,27.),(14.,23.),(9.,26.)]);
+            }
+            return;
         }
         if coat.kind == 6 {
             // 下颌融入围脖，不横切一道生硬的黑线。
@@ -280,7 +339,7 @@ fn eye(p: &mut Pen, coat: &Coat, side: f32, state: u8, blink: f32, k: f32, turn:
         e.oval(coat.iris, 0., 0.5, 5.15, h-1.65);
         e.oval(mix(coat.iris, 0xfff9ce, 0.52), 0., h-3., 3.4, 1.52);
         let dx = 0.85*turn - 0.24*side;
-        let pupil = if matches!(coat.kind,1|2) { 3.25 } else { 4.0 };
+        let pupil = if matches!(coat.kind,1|2|LI_HUA|MAINE_COON) { 3.25 } else { 4.0 };
         e.oval(0x241d31, dx, -0.95, pupil, h-2.4);
         e.oval(0xffffff, dx-1.62, -0.40*h, 2.17, 2.22);
         e.oval(0xffffff, dx+2.58, 0.8, 1.03, 1.06);
@@ -346,7 +405,8 @@ pub fn draw(canvas: &mut Canvas, center: Pt, yaw: f32, tilt: f32, ears: [f32; 2]
     let k = smooth((front+0.06)/0.86);
     if k > 0.015 {
         let x = turn * 28.;
-        let mut q = p.local(x,7.,k,k.sqrt(),0.);
+        let width = if coat.kind == MAINE_COON { 1.22 } else { 1. };
+        let mut q = p.local(x,7.,width*k,k.sqrt(),0.);
         muzzle(&mut q, coat, k, mouth.clamp(0.,1.), state == 6);
     }
 }

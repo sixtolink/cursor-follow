@@ -2,9 +2,11 @@
 
 # 喵随 MeowFollow（cursor-follow）
 
-一只跟着鼠标跑的小黑猫，加一个挂在它身上、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 编写，无需安装；托盘菜单可设置，不加服务、驱动。Windows 是单个 exe（设置存在 exe 旁的 `MeowFollow.ini`）；macOS 是 `MeowFollow.app`；Linux 是单个二进制（设置存在用户配置目录）。
+一只跟着鼠标跑的桌面猫，加一个挂在它身上、会随动作摆动的鼠标挂件（按键/滚轮实时点亮）。Rust 编写，无需安装；托盘菜单可设置，不加服务、驱动。Windows 是单个 exe（设置存在 exe 旁的 `MeowFollow.ini`）；macOS 是 `MeowFollow.app`；Linux 是单个二进制（设置存在用户配置目录）。
 
 **官网（在线体验·下载）：[meowf.lwertp.com](https://meowf.lwertp.com/)**
+
+在托盘的「猫咪品种」里可切换九种猫，包括带 M 形额纹的狸花猫和长着耳尖毛的缅因猫。[查看九种猫的动作预览](sprites/preview.png)。
 
 ## 下载安装
 
@@ -31,7 +33,7 @@
 Rust stable，依赖按平台拆在 `Cargo.toml` 的 target 段（Windows 只有 `windows-sys`）：
 
 - Windows：`cargo build --release`（主力机开发环境工具链隔离在 `.tools\rust`，`. .\env.ps1` 后再构建）
-- macOS：`cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin`，两次 `lipo -create` 合并成 universal，再按 `.github/workflows/release.yml` 打包 `.app`
+- macOS：`cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin`，用 `lipo -create` 合并成 universal，再按 `.github/workflows/ci-multi.yml` 打包 `.app`
 - Linux：`sudo apt install libasound2-dev pkg-config && cargo build --release`（CI 用 ubuntu-22.04 基线，glibc 2.35）
 
 ## 网页体验
@@ -42,7 +44,7 @@ Windows 下运行 `.\web\build-wasm.ps1`，产物默认写入 `site\meow`。只�
 
 ## 发版
 
-推送 `v*` 标签后，GitHub Actions 并行编译三个平台的应用，打包并发布 Release。
+运行 `.\release.ps1` 做本地检查，确认发布时执行 `.\release.ps1 -Publish`。GitHub Actions 在三平台通过后发布四个包和 `SHA256SUMS`。详见[发版与官网同步](docs/发版与官网同步.md)。
 
 ## 灵感来源
 

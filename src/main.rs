@@ -563,6 +563,11 @@ mod tests {
         assert!(all.contains(&ID_POINTER) && all.contains(&ID_RESTORE));
         // 顺序与原 show_menu 一致：显隐、替代、品种、挂件、音效、音量、分隔、大小、速度、语言、更新、自启、恢复、分隔、退出。
         assert_eq!(all[..3], [ID_TOGGLE, ID_POINTER, ID_COAT0]);
+        for i in 0..cat::COATS.len() {
+            let id = ID_COAT0 + i as MenuId;
+            assert!(id < ID_LANG0);
+            assert_eq!(all.iter().filter(|&&n| n == id).count(), 1);
+        }
         assert_eq!(all[all.len() - 3..], [ID_AUTOSTART, ID_RESTORE, ID_QUIT]);
     }
 }

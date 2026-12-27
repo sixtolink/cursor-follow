@@ -123,7 +123,7 @@ impl MeowCore {
         self.speed = clamp_speed(speed);
     }
 
-    /// 换毛色：0 橘白虎斑 / 1 玄猫 / 2 英短蓝猫 / 3 暹罗 / 4 三花 / 5 银渐层 / 6 布偶，越界钳到 0..=6。
+    /// 换毛色。沿用桌面版编号，越界时取最近的有效编号。
     #[wasm_bindgen]
     pub fn set_coat(&mut self, i: i32) {
         self.kind = i.clamp(0, cat::COATS.len() as i32 - 1);
@@ -221,7 +221,7 @@ impl MeowCore {
         self.screen.1
     }
 
-    /// 毛色数（7）。
+    /// 当前版本可选的毛色数。
     #[wasm_bindgen]
     pub fn coat_count(&self) -> u32 {
         cat::COATS.len() as u32
@@ -288,8 +288,17 @@ mod tests {
     #[test]
     fn inputs_clamp_and_coat_tables_match_the_desktop() {
         let mut core = MeowCore::new(-5, 99);
-        assert_eq!(core.coat_count(), 7);
-        assert_eq!(core.coat_name(1), "玄猫");
+        let names = ["橘白虎斑","玄猫","英短蓝猫","暹罗","三花","银渐层","布偶","狸花猫","缅因猫"];
+        assert_eq!(core.coat_count() as usize, names.len());
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(core.coat_name(i as i32), *name);
+            core.set_coat(i as i32);
+            assert_eq!(core.kind, i as i32);
+        }
+        core.set_coat(99);
+        assert_eq!(core.kind, 8);
+        core.set_coat(-1);
+        assert_eq!(core.kind, 0);
         assert_eq!(core.coat_name(42), cat::COATS[0].name);
         assert_eq!(core.coat_colors(1), vec![0x393444, 0x57505e, 0x2b2839, 0x242231, 0x494450, 0x1d1927, 0xeaa733, 0xcd8194]);
         core.set_speed(-1);

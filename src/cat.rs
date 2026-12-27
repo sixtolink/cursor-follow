@@ -8,7 +8,10 @@ pub struct Coat {
     pub fur: u32, pub light: u32, pub shade: u32, pub stripe: u32, pub bib: u32, pub ink: u32, pub iris: u32, pub inner: u32,
 }
 
-pub const COATS: [Coat; 7] = [
+// 下标写入 ini，也作为网页选色编号。新增品种只追加。
+pub const LI_HUA: u8 = 7;
+pub const MAINE_COON: u8 = 8;
+pub const COATS: [Coat; 9] = [
     Coat { name: "橘白虎斑", kind: 0,
         fur: 0xffb754, light: 0xffda76, shade: 0xed8840, stripe: 0xd9632d,
         bib: 0xfffbee, ink: 0x432734, iris: 0x278995, inner: 0xff9b9a },
@@ -30,6 +33,12 @@ pub const COATS: [Coat; 7] = [
     Coat { name: "布偶", kind: 6,
         fur: 0xf4eadf, light: 0xfffaf3, shade: 0xc6aa99, stripe: 0x80666b,
         bib: 0xfffdf8, ink: 0x493440, iris: 0x469fea, inner: 0xed99a5 },
+    Coat { name: "狸花猫", kind: LI_HUA,
+        fur: 0xb8895c, light: 0xe5b978, shade: 0x896044, stripe: 0x503532,
+        bib: 0xffe4b7, ink: 0x35262a, iris: 0x78ad49, inner: 0xf39a86 },
+    Coat { name: "缅因猫", kind: MAINE_COON,
+        fur: 0x626777, light: 0xadb3bf, shade: 0x494b5e, stripe: 0x343447,
+        bib: 0xfff2d8, ink: 0x242132, iris: 0xf6b438, inner: 0xef9b9d },
 ];
 
 pub fn coat(id: i32) -> &'static Coat { COATS.get(id as usize).unwrap_or(&COATS[0]) }
@@ -57,9 +66,11 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let depth = |i: usize| s.tail[i].z + s.tail[i+1].z;
     order.sort_by(|&i,&j| depth(i).total_cmp(&depth(j)));
     let width = match k.kind { 2 | 5 => 6., _ => 5.25 };
-    let radius = |i: usize| if k.kind == 6 {
-        [4.8,6.3,8.7,10.,10.4,10.,9.5,8.4,6.1][i]
-    } else { width };
+    let radius = |i: usize| match k.kind {
+        6 => [4.8,6.3,8.7,10.,10.4,10.,9.5,8.4,6.1][i],
+        MAINE_COON => [6.,8.,10.,11.,11.5,11.,10.,8.4,5.8][i],
+        _ => width,
+    };
     for i in order {
         let (a,b) = (s.tail[i], s.tail[i+1]);
         let (dx,dy) = (b.x-a.x, b.y-a.y);
@@ -88,6 +99,11 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
             if dz2 < 0. { return None; }
             if covered && occluded(s,x,y,a.z+(b.z-a.z)*t+dz2.sqrt()) { return None; }
             let color = match k.kind {
+                LI_HUA if along > 6.9 || along % 1.85 < 0.76 => k.stripe,
+                LI_HUA => k.fur,
+                MAINE_COON if along > 7.1 => k.light,
+                MAINE_COON if (dx*v-dy*u) > 0.38*r*length => k.fur,
+                MAINE_COON if along < 2.5 => k.stripe,
                 0 | 4 | 5 if along > 7.25 => k.bib,
                 0 | 5 if (1.1..6.).contains(&along) && along % 2. > 1. => k.stripe,
                 6 if (3.1..7.7).contains(&along) && length > 1.
@@ -102,7 +118,7 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
 
 fn leg(c: &mut Canvas, b: &Leg, k: &Coat, far: bool, fore: bool) {
     let (root, knee, ankle, foot) = (xy(b.root), xy(b.knee), xy(b.hock), xy(b.foot));
-    let width = match k.kind { 2 | 6 => 13., 3 => 10.5, _ => 12. };
+    let width = match k.kind { 2 | 6 => 13., 3 => 10.5, MAINE_COON => 14., _ => 12. };
     let fur = if far && k.kind != 4 { k.shade } else { k.fur };
     // 后腿根包成圆胯，向腕跗收细。爪垫只在真正抬掌时朝外。
     if !fore {
@@ -110,7 +126,16 @@ fn leg(c: &mut Canvas, b: &Leg, k: &Coat, far: bool, fore: bool) {
     }
     c.line(&[root,knee], if fore {width*1.13} else {width*1.32},fur);
     c.line(&[knee,ankle,foot], width*0.84,fur);
-    let toes = match k.kind { 1 | 2 => fur, 3 => k.stripe, _ => k.bib };
+    let toes = match k.kind { 1 | 2 => fur, 3 => k.stripe, LI_HUA => k.light, _ => k.bib };
+    if k.kind == LI_HUA {
+        // 跟着前臂和后跗转动的横纹。
+        let (dx,dy) = (ankle.0-knee.0, ankle.1-knee.1);
+        let scale = 3.5 / dx.hypot(dy).max(5.);
+        for t in [0.13, 0.58] {
+            let (x,y) = mix(knee,ankle,t);
+            c.line(&[(x-dy*scale,y+dx*scale),(x+dy*scale,y-dx*scale)], 2.7, k.stripe);
+        }
+    }
     if matches!(k.kind, 3 | 6) {
         c.line(&[mix(knee,ankle,0.48),ankle,foot], width*0.85,k.stripe);
     }
@@ -129,7 +154,7 @@ fn leg(c: &mut Canvas, b: &Leg, k: &Coat, far: bool, fore: bool) {
 fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let (back, chest) = (xy(s.pelvis), xy(s.chest));
     let axis = mix(back, chest, 0.5);
-    let width = match k.kind { 2 => 22., 3 => 18., 6 => 21.5, _ => 20. } + 1.3*s.yaw.sin().abs() - 1.8*s.down;
+    let width = match k.kind { 2 => 22., 3 => 18., 6 => 21.5, MAINE_COON => 22.5, _ => 20. } + 1.3*s.yaw.sin().abs() - 1.8*s.down;
     let (sn, cs) = s.roll.sin_cos();
     let offset = |p: Point, a: f32, b: f32| (p.0 + a*cs - b*sn, p.1 + a*sn + b*cs);
     c.line(&[back, chest], width*2., k.fur);
@@ -138,7 +163,16 @@ fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     // 颈部跟胸和颅骨共同运动，蹦跳时不露缝。
     c.line(&[chest, mix(chest, xy(s.head), 0.72)], width*1.46, k.fur);
     let up = -(width-7.);
-    if k.kind == 4 {
+    if k.kind == LI_HUA {
+        // 深色脊线和向腹侧变尖的鱼骨纹随脊柱缩短，正背面保留两侧条纹。
+        let side = s.yaw.cos();
+        c.line(&[offset(back,0.,up-2.),offset(chest,0.,up-2.)],4.5,k.stripe);
+        for t in [-0.28, 0.04, 0.38, 0.72] {
+            let p = mix(back, chest, t);
+            c.polygon(&[(-3.,up-2.), (3.,up-1.), (1.,-8.), (-3.,3.), (-4.,-6.)]
+                .map(|(x,y)| offset(p,side*x,y)), k.stripe);
+        }
+    } else if k.kind == 4 {
         disk(c, offset(back, 0., -7.), 11.5, k.shade);
         disk(c, offset(mix(back, chest, 0.75), 0., -9.), 9., k.stripe);
     } else if matches!(k.kind, 0 | 5) {
@@ -153,7 +187,16 @@ fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let belly = mix(axis, chest, 0.65);
     if front > 0.02 {
         disk(c, offset(belly, 0., 5.), (12.+4.*s.sit)*front, k.bib);
-        if k.kind == 6 {
+        if k.kind == MAINE_COON {
+            let center = mix(chest,xy(s.head),0.18);
+            for (scale,color) in [(1.,k.light),(0.75,k.bib)] {
+                let mane = [(-22.,-10.),(-26.,6.),(-19.,3.),(-20.,16.),(-13.,12.),
+                    (-10.,23.),(-6.,19.),(0.,28.),(6.,19.),(10.,23.),(13.,12.),
+                    (20.,16.),(19.,3.),(26.,6.),(22.,-10.)];
+                c.polygon(&mane.map(|(x,y)| offset(center, x*scale*front,
+                    y*scale*front*(1.-0.55*s.down))),color);
+            }
+        } else if k.kind == 6 {
             // 顺肩部向两侧展开，再在胸口收成柔软的尖。
             let center = mix(chest,xy(s.head),0.14);
             let length = (1.-0.45*s.down)*front;
@@ -279,6 +322,25 @@ mod tests {
         let (a,b) = (index(h), index(p));
         assert_eq!(&initial[a..a+4], &second[a..a+4]);
         assert_ne!(&initial[b..b+4], &second[b..b+4]);
+    }
+
+    #[test]
+    fn new_coats_fit_in_the_smallest_canvas_during_motion() {
+        let mut c = Canvas::new(64);
+        for kind in [LI_HUA, MAINE_COON] {
+            for state in [0, 2, 8, 14, 17, 18, 20] {
+                for i in 0..12 {
+                    let phase = i as f32 / 12.;
+                    let s = Rig::default().sample(i*67,state,phase,phase*TAU);
+                    let img = draw(&mut c,&s,state,phase,coat(kind.into()));
+                    for x in 0..64 {
+                        for edge in [x, x*64, x*64+63, 63*64+x] {
+                            assert!(img[edge*4+3] < 210, "coat {kind}, state {state}, phase {phase}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

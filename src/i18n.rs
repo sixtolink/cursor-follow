@@ -25,7 +25,10 @@ pub fn app() -> &'static str { pick("喵随", "MeowFollow") }
 pub fn toggle() -> &'static str { pick("显示小猫（Ctrl+Alt+Shift+S）", "Show cat (Ctrl+Alt+Shift+S)") }
 pub fn pointer() -> &'static str { pick("用小猫替代普通指针", "Replace pointer with the cat") }
 pub fn breeds() -> &'static str { pick("猫咪品种", "Coat") }
-const COAT_EN: [&str; 7] = ["Orange tabby", "Black", "British Shorthair", "Siamese", "Calico", "Silver shaded", "Ragdoll"];
+const COAT_EN: [&str; crate::cat::COATS.len()] = [
+    "Orange tabby", "Black", "British Shorthair", "Siamese", "Calico",
+    "Silver shaded", "Ragdoll", "Chinese Li Hua", "Maine Coon",
+];
 pub fn coat(i: usize, zh: &'static str) -> &'static str { if RESOLVED.load(Relaxed) == 1 { zh } else { COAT_EN.get(i).copied().unwrap_or("Cat") } }
 pub fn pad() -> &'static str { pick("尾巴上的鼠标挂件", "Mouse charm") }
 pub fn sound() -> &'static str { pick("互动音效", "Sounds") }

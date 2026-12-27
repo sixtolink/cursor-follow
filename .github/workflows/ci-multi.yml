@@ -1,18 +1,20 @@
 name: CI
 
-# 三平台持续集成：Windows 必须一直绿；macOS / Ubuntu 随平台抽象层落地（docs/架构/平台抽象层.md §8）转绿。
-# 产物只做编译验证与手工试用，正式发版仍走 release.yml（推 v* 标签）。Linux 产物按 ubuntu-22.04（glibc 2.35）基线编译，
-# 兼容 Ubuntu 22.04+ / Debian 12+ / Fedora / Arch / openSUSE。
-# cargo 的报错靠 ::error 注解传出（日志接口要登录）：Hub 上用 .tools/ci-errors.sh 读公开的 check-runs 注解接口。
+# 主分支和发布标签共用测试、构建和 macOS 签名步骤。
 on:
   push:
     branches: [main, feat/macos]
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      macos_runner:
+        type: string
+        default: macos-latest
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -23,7 +25,7 @@ jobs:
     name: Windows (windows-latest)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Test
         shell: bash
@@ -46,23 +48,23 @@ jobs:
             exit "$status"
           fi
       - name: Publish logs to ci-logs branch
-        if: failure() || cancelled()
+        if: github.ref_type == 'branch' && (failure() || cancelled())
         shell: bash
         run: bash .github/scripts/publish-logs.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MeowFollow-windows-x64
           path: target/release/swallow-follow.exe
           if-no-files-found: error
 
   macos:
-    name: macOS (macos-latest, universal)
-    runs-on: macos-latest
+    name: macOS (universal)
+    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          # macos-latest 是 arm64；两个目标各编一次再 lipo 合并成 universal 二进制。
+          # 两个目标各编一次再 lipo 合并成 universal 二进制。
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: Test
         shell: bash
@@ -128,12 +130,13 @@ jobs:
           # ad-hoc 签名：SMAppService 登录项需要稳定的代码身份；Gatekeeper 仍会拦隔离包，用户需右键「打开」。
           codesign --force --sign - MeowFollow.app
           ditto -c -k --keepParent MeowFollow.app dist/MeowFollow-macos-universal.zip
-          lipo -info dist/swallow-follow
+          lipo dist/swallow-follow -verify_arch arm64 x86_64
+          codesign --verify --strict MeowFollow.app
       - name: Publish logs to ci-logs branch
-        if: failure() || cancelled()
+        if: github.ref_type == 'branch' && (failure() || cancelled())
         shell: bash
         run: bash .github/scripts/publish-logs.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MeowFollow-macos-universal
           path: dist/*
@@ -144,7 +147,7 @@ jobs:
     name: Ubuntu (ubuntu-22.04, x86_64-unknown-linux-gnu)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
@@ -170,7 +173,12 @@ jobs:
             "$(command -v python3 || command -v python)" .github/scripts/cargo-errors.py cargo-build.log
             exit "$status"
           fi
-      # 冒烟（§8 任务 8）：Xvfb + xcompmgr 起 3 秒必须活着，第二实例必须以 0 退出（单实例守卫）。无 D-Bus 时托盘降级、热键与 ini 照常。
+      - name: Test and compile the WebAssembly core
+        run: |
+          cargo test --locked --manifest-path web/meow_core/Cargo.toml
+          rustup target add wasm32-unknown-unknown
+          cargo build --release --locked --manifest-path web/meow_core/Cargo.toml --target wasm32-unknown-unknown
+      # 冒烟：Xvfb + xcompmgr 下活过 3 秒，第二实例以 0 退出。
       - name: Smoke (Xvfb + xcompmgr)
         shell: bash
         run: |
@@ -178,10 +186,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xcompmgr
           xvfb-run -a -s "-screen 0 1280x1024x24+32" bash .github/scripts/xvfb-smoke.sh "$PWD/target/x86_64-unknown-linux-gnu/release/swallow-follow"
       - name: Publish logs to ci-logs branch
-        if: failure() || cancelled()
+        if: github.ref_type == 'branch' && (failure() || cancelled())
         shell: bash
         run: bash .github/scripts/publish-logs.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MeowFollow-linux-x64
           path: target/x86_64-unknown-linux-gnu/release/swallow-follow
