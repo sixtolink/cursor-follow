@@ -22,8 +22,8 @@ Choose your platform on the [download page](https://meowf.lwertp.com/#download).
 
 ## Behaviour
 
-- Idle: sits, swishes its tail, blinks, twitches its ears; moving the mouse makes it run after the pointer and turn to face the direction of travel.
-- Left click: crouches to pounce. Right click: sits up alert. Middle click: jumps. Wheel: pricks up its ears. [Real cat recordings](sounds/README.md) play offline. Adjust the volume or mute them in the tray.
+- The cat faces the pointer and eases from a walk into a run as you move the mouse faster. After about 2 seconds it sits and watches you circle nearby. Move farther away to start a chase. After about 15 seconds it sleeps and wakes in place before following. A dizzy cat finishes its 2.4-second recovery before chasing again.
+- Click the left, right or middle button to raise the left paw, right paw or both. Double-click to pounce, perk up the ears or jump. Scroll up for a front flip and down for a backflip. [Real cat recordings](sounds/README.md) play offline. Adjust the volume or mute them in the tray.
 - The mouse charm lights the pressed button in vermilion and animates a real-direction arrow when you scroll.
 - Hotkeys: `Ctrl+Alt+Shift+S` show/hide (`Control+Option+Command+S` on macOS), `Ctrl+Alt+Shift+Q` quit. Tray menu: visibility, charm, size, follow speed, coat, volume, start at login, language, check for updates, quit.
 - Platform differences: replacing the system pointer and restoring default pointers are Windows-only. The macOS and Linux builds are **compiled and unit-tested but not yet verified on real machines** — feedback welcome.

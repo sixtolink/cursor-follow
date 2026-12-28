@@ -115,13 +115,14 @@ impl Canvas {
 
     // 只遍历局部包围盒，让有深度的曲面沿用整只猫的超采样与外描边。
     pub fn shade(&mut self, min: (f32,f32), max: (f32,f32),
-                 pixel: impl Fn(f32, f32, bool) -> Option<u32>) {
+                 pixel: impl Fn(f32, f32, Option<u32>) -> Option<u32>) {
         let cols = self.bound(min.0 as f64)..self.bound(max.0 as f64);
         for row in self.bound(min.1 as f64)..self.bound(max.1 as f64) {
             let y = self.center(row) as f32;
             for col in cols.clone() {
                 let i = row*self.stride + col;
-                if let Some(color) = pixel(self.center(col) as f32, y, self.samples[i] != 0) {
+                let under = self.samples[i];
+                if let Some(color) = pixel(self.center(col) as f32, y, (under != 0).then_some(under & 0xffffff)) {
                     self.samples[i] = opaque(color);
                 }
             }

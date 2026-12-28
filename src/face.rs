@@ -10,7 +10,7 @@ fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
+pub(crate) fn mix(a: u32, b: u32, t: f32) -> u32 {
     let channel = |s: u32| {
         let x = ((a >> s) & 255) as f32;
         let y = ((b >> s) & 255) as f32;
@@ -31,27 +31,108 @@ fn rounded(c: &mut Canvas, pts: &[Pt], color: u32) {
     c.polygon(&out[..2*pts.len()], color);
 }
 
-// 子画笔只改坐标，不栅格化中间层。眼睛即使在翻滚时也随头旋转。
+// 在单位球上按经度和高度定位，先旋转到镜头方向，再做透视除法。
+// 用同一个相切面裁掉转到背面的部分，眼睑、瞳孔和高光分别经过投影。
+#[derive(Clone, Copy)]
+struct Lens {
+    pitch: (f32, f32),
+    ratio: f32, // 头部半径 / 镜头距离
+    scale: f32,
+}
+
+impl Lens {
+    fn new(view: f32) -> Self {
+        let ratio = 0.11 + 0.085*view;
+        Self {
+            pitch: (0.045 + 0.235*view).sin_cos(),
+            ratio,
+            scale: (1. - ratio*ratio).sqrt(),
+        }
+    }
+
+    fn project(self, longitude: f32, height: f32) -> Pt {
+        let (sp,cp) = self.pitch;
+        let h = height.clamp(-1.,1.);
+        let r = (1.-h*h).sqrt();
+        let (sin,cos) = longitude.sin_cos();
+        let horizon = (self.ratio + h*sp)/cp;
+        let z = r*cos;
+        let (x,z) = if z < horizon {
+            let edge = horizon.min(r);
+            ((r*r-edge*edge).max(0.).sqrt().copysign(longitude),edge)
+        } else { (r*sin,z) };
+        self.camera(x,h,z)
+    }
+
+    fn camera(self, x: f32, h: f32, z: f32) -> Pt {
+        let (sp,cp) = self.pitch;
+        let perspective = self.scale/(1.-self.ratio*(cp*z-sp*h));
+        (perspective*x, perspective*(cp*h+sp*z))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FaceSurface {
+    lens: Lens,
+    center: Pt,
+    right: Pt,
+    down: Pt,
+    angle: f32,
+    snout: bool,
+}
+
+impl FaceSurface {
+    fn point(self, x: f32, y: f32) -> Pt {
+        let h = (y-1.)/26.;
+        let (u,v) = if self.snout {
+            // 口鼻比眼窝靠前。鼻梁、嘴角贴在一个较小的圆面上，侧脸能露出鼻尖。
+            let (s,c) = self.angle.sin_cos();
+            let (sx,cx) = (self.angle+x/9.).clamp(-FRAC_PI_2, FRAC_PI_2).sin_cos();
+            let base = 0.79 - 0.48*h*h;
+            self.lens.camera(base*s + 0.27*sx, h, base*c + 0.27*cx)
+        } else {
+            self.lens.project(self.angle+x/34.,h)
+        };
+        let x = u*31.5;
+        let y = 1. + 24.8*v;
+        (self.center.0 + x*self.right.0 + y*self.down.0,
+         self.center.1 + x*self.right.1 + y*self.down.1)
+    }
+}
+
+// 子画笔先在局部绘制，最后才投影到弧形脸面。耳朵和头部轮廓仍在屏幕空间。
 struct Pen<'a> {
     c: &'a mut Canvas,
     origin: Pt,
     x: Pt,
     y: Pt,
+    face: Option<FaceSurface>,
 }
 
 impl Pen<'_> {
-    fn point(&self, (x, y): Pt) -> Pt {
+    fn affine(&self, (x, y): Pt) -> Pt {
         (self.origin.0 + x * self.x.0 + y * self.y.0, self.origin.1 + x * self.x.1 + y * self.y.1)
+    }
+
+    fn point(&self, p: Pt) -> Pt {
+        let (x,y) = self.affine(p);
+        if let Some(face) = self.face { face.point(x,y) } else { (x,y) }
+    }
+
+    fn curved(&mut self, lens: Lens, angle: f32, snout: bool) -> Pen<'_> {
+        let face = FaceSurface { lens, angle, snout, center:self.origin, right:self.x, down:self.y };
+        Pen { c:self.c, origin:(0.,0.), x:(1.,0.), y:(0.,1.), face:Some(face) }
     }
 
     fn local(&mut self, x: f32, y: f32, sx: f32, sy: f32, angle: f32) -> Pen<'_> {
         let (s, c) = angle.sin_cos();
         let axis = |u, v| (self.x.0 * u + self.y.0 * v, self.x.1 * u + self.y.1 * v);
         Pen {
-            origin: self.point((x, y)),
+            origin: self.affine((x, y)),
             x: axis(sx * c, sx * s),
             y: axis(-sy * s, sy * c),
             c: self.c,
+            face: self.face,
         }
     }
 
@@ -64,7 +145,7 @@ impl Pen<'_> {
     }
 
     fn oval(&mut self, color: u32, x: f32, y: f32, rx: f32, ry: f32) {
-        if self.x.1.abs() + self.y.0.abs() < 0.001 {
+        if self.face.is_none() && self.x.1.abs() + self.y.0.abs() < 0.001 {
             let (x, y) = self.point((x, y));
             self.c.ellipse(x, y, rx * self.x.0.abs(), ry * self.y.1.abs(), color);
         } else {
@@ -79,7 +160,7 @@ impl Pen<'_> {
     }
 }
 
-fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32) {
+fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32, view: f32) {
     let depth = -turn * side;
     let (width, height) = match coat.kind {
         1 | 3 => (0.90, 1.10),
@@ -89,10 +170,11 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32) {
         _ => (1., 1.),
     };
     // 与眼鼻共用略压缩的侧向透视，到侧面时仍能看到远耳；转入背面时自然交叠。
-    let x = side * front * 18.8 + 2. * turn;
+    let x = side * front * 18.8 + (2. - 9.*view) * turn;
     let sx = width * (0.92 + 0.08 * front.abs() + 0.10 * depth);
     let lean = 4.4 * side * front;
-    let mut q = p.local(x, -10., sx, height + 0.10 * depth, flick.clamp(-0.4, 0.4));
+    let y = -10. + view*(5.5*depth - 0.8*front - 1.);
+    let mut q = p.local(x, y, sx, height + 0.10 * depth - 0.03*view, flick.clamp(-0.4, 0.4));
     let fur = match coat.kind {
         3 | 6 | MAINE_COON => coat.stripe,
         LI_HUA => coat.shade,
@@ -135,10 +217,12 @@ const PROFILE: [Pt; 20] = [
 struct Head {
     profile: [Pt; PROFILE.len()],
     angle: f32,
+    view: f32,
+    lens: Lens,
 }
 
 impl Head {
-    fn new(kind: u8, angle: f32) -> Self {
+    fn new(kind: u8, angle: f32, view: f32) -> Self {
         let mut profile = PROFILE;
         match kind {
             1 => { profile[11].1 = 32.3; profile[12].1 = 31.9; }
@@ -151,7 +235,7 @@ impl Head {
             }
             _ => {}
         }
-        Self { profile, angle }
+        Self { profile, angle, view, lens: Lens::new(view) }
     }
 
     fn radius(&self, y: f32) -> f32 {
@@ -169,8 +253,13 @@ impl Head {
         let mut visible = false;
         let n = rows.len() * 2;
         for (i, &(y, lo, hi)) in rows.iter().enumerate() {
-            let r = self.radius(y);
-            let project = |u: f32| p.point((r * (a + u).clamp(-FRAC_PI_2, FRAC_PI_2).sin(), y));
+            // 用实际颊宽修正球面轮廓，花纹和五官共用镜头。
+            let project = |u: f32| {
+                let (x,h) = self.lens.project((a+u).clamp(-PI,PI), (y-1.25)/24.75);
+                let v = 1.25 + h*24.75;
+                let w = (1.-h*h).max(0.0001).sqrt();
+                p.point((self.radius(v)*(x/w).clamp(-1.,1.), v))
+            };
             pts[i] = project(lo);
             pts[n-1-i] = project(hi);
             visible |= a + lo < FRAC_PI_2 && a + hi > -FRAC_PI_2;
@@ -211,10 +300,38 @@ impl Head {
                 tuft.poly(coat.light, [(3.,1.),(10.,5.),(6.,5.),(10.,10.),(1.,8.)]);
             }
         }
-        rounded(p.c, &shape, coat.fur);
+        // 头顶与躯干共用左上方光源。按颅骨的椭球投影铺底色，保留毛色块
+        // 和五官的清晰轮廓；托盘平视图仍使用原色。
+        let amount = self.view.sqrt();
+        let rim = mix(coat.fur, coat.ink, 0.085*amount);
+        rounded(p.c, &shape, rim);
+        if amount > 0. {
+            let tones: [u32; 48] = std::array::from_fn(|i| {
+                let t = i as f32 / 47.;
+                if t < 0.48 { mix(rim, coat.fur, t/0.48) }
+                else { mix(coat.fur, coat.light, (t-0.48)*amount) }
+            });
+            let (x,y) = p.point((0.,1.));
+            let axis = |(u,v): Pt,r| {
+                let scale = 1./((u*u+v*v)*r);
+                (u*scale,v*scale)
+            };
+            let (a,b) = axis(p.x,30.8);
+            let (d,e) = axis(p.y,24.);
+            p.c.shade((x-32.,y-32.),(x+32.,y+32.),|px,py,base| {
+                if base? != rim { return None; }
+                let (dx,dy) = (px-x,py-y);
+                let u = a*dx+b*dy;
+                let v = d*dx+e*dy;
+                let nz = 1.-u*u-v*v;
+                if nz <= 0. { return None; }
+                let light = nz.sqrt()*(0.81 - 0.012*dx - 0.022*dy);
+                Some(tones[(light.clamp(0.,1.)*47.) as usize])
+            });
+        }
         // 柔和顶光、下颌暗面。
         p.poly(coat.light, [(-24., -13.), (-18., -19.), (-12., -21.8), (-7., -22.8), (0., -23.3), (7., -22.8), (12., -21.8), (18., -19.), (22., -15.), (11., -18.7), (-2., -19.), (-14., -17.)]);
-        let shadow = mix(coat.fur, coat.ink, 0.11);
+        let shadow = mix(coat.fur, coat.ink, 0.09);
         p.poly(shadow, [(-27.,18.), (-16.,21.), (0.,22.), (16.,21.), (27.,18.), (22.,21.), (17.,23.), (12.,24.5), (7.,25.5), (0.,26.), (-7.,25.5), (-12.,24.5), (-17.,23.), (-22.,21.)]);
         match coat.kind {
             LI_HUA => {
@@ -310,8 +427,6 @@ impl Head {
             }
             return;
         }
-        // 身体与头同色时也保留下颌接缝。
-        p.line(mix(coat.ink, coat.fur, 0.45), 1.15, [(-23.,20.5), (-17.,23.), (-12.,24.5), (-7.,25.5), (0.,26.), (7.,25.5), (12.,24.5), (17.,23.), (23.,20.5)]);
     }
 }
 
@@ -370,43 +485,73 @@ fn muzzle(p: &mut Pen, coat: &Coat, k: f32, mouth: f32, lick: bool) {
 
 /// yaw 从左向背面增加；tilt 和两只耳的偏角都是屏幕顺时针弧度。
 #[allow(clippy::too_many_arguments)]
-pub fn draw(canvas: &mut Canvas, center: Pt, yaw: f32, tilt: f32, ears: [f32; 2], blink: f32, mouth: f32, state: u8, coat: &Coat) {
+pub fn draw(canvas: &mut Canvas, center: Pt, yaw: f32, tilt: f32, view: f32, ears: [f32; 2], blink: f32, mouth: f32, state: u8, coat: &Coat) {
     let (s,c) = tilt.sin_cos();
     let (back, left) = yaw.sin_cos();
-    // 卡通侧脸稍向观者转回，保留近眼。变换对偏航单调，正背面与整周接缝不变。
-    let angle = (-left).atan2(-back) + left * 0.72;
+    let angle = (-left).atan2(-back) + left * (0.55 + 0.08*back);
     let (turn, front) = angle.sin_cos();
-    let mut p = Pen { c: canvas, origin: center, x: (c,s), y: (-s,c) };
+    let sx = 1. - view*(0.10 + 0.09*left*left + 0.045*back);
+    let sy = 1. - view*(0.09 + 0.04*back);
+    let mut p = Pen { c: canvas, origin: center, x: (c*sx,s*sx), y: (-s*sy,c*sy), face:None };
     // 耳朵按深度从远到近画；只有互不相交时顺序才切换。
     let order = if turn > 0. { [1, 0] } else { [0, 1] };
     for i in order {
         let side = 2.*i as f32 - 1.;
-        ear(&mut p, coat, side, turn, front, ears[i]);
+        ear(&mut p, coat, side, turn, front, ears[i], view);
     }
-    let head = Head::new(coat.kind, angle);
+    let head = Head::new(coat.kind, angle, view);
     head.fur(&mut p, coat);
-    // 保留原角色侧面的一只大眼；先缩远眼，再将近眼推至背面。
+    let mut surface = p.curved(head.lens, angle, false);
     for side in [-1., 1.] {
-        let depth = front*0.91 - side*turn*0.42;
-        let k = smooth((depth-0.30)/0.55);
-        if k < 0.015 { continue; }
-        let spacing = if coat.kind == 2 { 13.6 } else { 12.8 };
-        let x = 25.*turn + side*spacing*front;
-        let mut q = p.local(x, 1., k, k.sqrt(), 0.);
-        eye(&mut q, coat, side, state, blink.clamp(0.,1.), k, turn);
+        let x = side * if coat.kind == 2 { 13.6 } else { 12.75 };
+        let depth = (angle+x/34.).cos();
+        if depth < -0.24 { continue; }
+        let mut q = surface.local(x,0.,1.05,0.94,0.);
+        if depth > head.lens.ratio-0.2 {
+            let stroke = smooth((depth-head.lens.ratio+0.12)/0.42);
+            eye(&mut q, coat, side, state, blink.clamp(0.,1.), stroke, turn);
+        }
         let blush = match coat.kind { 1 | 3 => mix(coat.inner, coat.stripe, 0.43), _ => coat.inner };
-        q.oval(blush, 3.8*side, 8.3, 4.1, 1.85*k);
-        let end = (30.5 - x * side).min(20.*k);
-        if end > 0.5 {
-            p.line(coat.ink, 1.3*k, [(x + side*end*0.57,11.), (x + side*end,11.-1.65*k)]);
-            p.line(coat.ink, 1.2*k, [(x + side*end*0.51,14.), (x + side*end*0.91,14.+1.8*k)]);
+        if depth > head.lens.ratio {
+            q.oval(blush, 3.8*side, 8.5, 4., 1.75);
+        }
+        let k = smooth(((angle+0.78*side).cos()-head.lens.ratio)/0.44);
+        if k > 0.01 {
+            surface.line(coat.ink, 1.25*k, [(20.*side,9.),(34.*side,7.8)]);
+            surface.line(coat.ink, 1.15*k, [(19.*side,11.5),(32.*side,13.)]);
         }
     }
-    let k = smooth((front+0.06)/0.86);
+    let k = smooth((front+0.02)/0.42);
     if k > 0.015 {
-        let x = turn * 28.;
         let width = if coat.kind == MAINE_COON { 1.22 } else { 1. };
-        let mut q = p.local(x,7.,width*k,k.sqrt(),0.);
+        let mut snout = p.curved(head.lens,angle,true);
+        let mut q = snout.local(0.,6.,width,0.9,0.);
         muzzle(&mut q, coat, k, mouth.clamp(0.,1.), state == 6);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curved_face_foreshortens_and_occludes_the_far_eye() {
+        let lens = Lens::new(1.);
+        let project = |angle,side: f32| {
+            let p = FaceSurface { lens, center:(0.,0.), right:(1.,0.), down:(0.,1.), angle, snout:false };
+            let x = side*12.75;
+            (p.point(x,0.),p.point(x+6.,0.).0-p.point(x-6.,0.).0)
+        };
+        let (near,w) = project(0.65,-1.);
+        let (far,v) = project(0.65,1.);
+        assert!(near.1 > far.1 + 2. && w > 1.8*v);
+        assert!(project(1.30,1.).1.abs() < 0.001);
+        assert!(project(1.30,-1.).1 > 4.);
+        for i in 0..=32 {
+            let a = i as f32*PI/32.;
+            let ((x,y),_) = project(a,1.);
+            let ((u,v),_) = project(-a,-1.);
+            assert!((x+u).abs() < 0.001 && (y-v).abs() < 0.001);
+        }
     }
 }

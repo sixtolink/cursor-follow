@@ -4,21 +4,26 @@ use crate::sound::Cue;
 pub struct Pose {
     pub state: u8,
     pub phase: f32, // [0,1) 连续相位，由实时骨架求值。
+    pub speed: f32, // 步态混合轴，逻辑像素/秒。
+    pub seated_look: bool,
+    pub roll_dir: f32, // 正值前空翻，负值后空翻。
     pub cue: Option<Cue>,
 }
 
 type Point = (f32, f32);
 
-/// 手势按真实光标识别；只有重心运动驱动步态。原地转身是注意力而不是脚步。
+/// 重心移动决定是否起步。鼠标速度控制步幅、步频和身体伸展。
 #[derive(Clone, Copy)]
 pub struct Tracking {
     pub cursor: Point,
     pub center: Point,
     pub looking: bool,
+    pub wake: bool,
     pub circling: bool,
     pub bound: Option<f32>,
 }
 const LIE_AT: i64 = 15_000;
+const SIT_AT: i64 = 2_000;
 const SLEEP_AT: i64 = LIE_AT + 800;
 const DRAG: f32 = 8.0;
 
@@ -44,7 +49,8 @@ impl Action {
         match self {
             Left | Right | Both => 300,
             Jump | Pounce | Meow => 500,
-            Listen | Wake | Roll => 800,
+            Listen | Roll => 800,
+            Wake => 190,
             PurrTurn => 850,
             Lick | Stretch => 1200,
             SpinFall => 2400,
@@ -93,9 +99,11 @@ impl Sweep {
 #[derive(Default)]
 struct Motion {
     point: Point,
+    cursor: Point,
     time: Option<i64>,
     last_move: Option<i64>,
-    speed: f32,
+    travel_speed: f32,
+    cursor_speed: f32,
     running: bool,
     stride: f32,
     sweeps: [Sweep; 4],
@@ -106,6 +114,13 @@ impl Motion {
         self.last_move.is_some_and(|t| now.saturating_sub(t) < 120)
     }
 
+    fn speed(&self, now: i64) -> f32 {
+        // 甩远后指针先停，追赶中的猫保留步幅。真正停住后用最后 120ms 收脚。
+        let Some(last) = self.last_move else { return 0.; };
+        let brake = (1. - now.saturating_sub(last) as f32 / 120.).clamp(0.,1.);
+        self.cursor_speed.max(0.42*self.travel_speed).min(1500.)*brake
+    }
+
     fn update(&mut self, now: i64, tracking: Tracking, allow_shake: bool) -> (bool, Option<Action>) {
         let point = tracking.cursor;
         let prev = self.time.replace(now);
@@ -113,6 +128,15 @@ impl Motion {
         let dist = distance(tracking.center, self.point);
         let moved = prev.is_some() && dist > 0.;
         self.point = tracking.center;
+        let seconds = dt as f32 * 0.001;
+        // 以两轴位移的长度取样。限制单帧跳点，滤波时间与显示刷新率无关。
+        let mouse = (distance(point,self.cursor)/seconds).min(3000.);
+        self.cursor = point;
+        if prev.is_none() || dt > 200 {
+            self.cursor_speed = 0.;
+        } else if prev != Some(now) {
+            self.cursor_speed += (mouse-self.cursor_speed)*(1.-(-seconds/0.048).exp());
+        }
         if !allow_shake || prev.is_none() || dt > 200 {
             for (s, pos) in self.sweeps.iter_mut().zip([point.0, point.1, point.0, point.1]) {
                 *s = Sweep { extreme: pos, direction: 0., strokes: [i64::MIN; 4] };
@@ -120,23 +144,25 @@ impl Motion {
         }
 
         let moving = self.moving(now);
+        let speed = dist / seconds;
+        if moved && !moving {
+            self.travel_speed = speed;
+        } else {
+            self.travel_speed += (speed - self.travel_speed) * dt as f32 / (32. + dt as f32);
+        }
+        if moved { self.last_move = Some(now); }
         if moving {
-            // 换挡不重置步态，按实际移动速度逐步加快，慢下来时自然收脚。
-            let cycles = (self.speed/230.).clamp(0.65, 3.4);
-            self.stride = (self.stride + dt as f32 * cycles * 0.001).fract();
+            // 全部速度共享同一只脚的周期，越过走跑分界也不重置相位。
+            let speed = self.speed(now);
+            let cycles = 0.62 + 0.0026*speed.min(900.) + 0.0011*(speed-900.).max(0.);
+            self.stride = (self.stride + seconds*cycles).fract();
         } else {
             self.stride = 0.;
             self.running = false;
         }
-        let speed = dist * 1000. / dt as f32;
-        if moved && !moving {
-            self.speed = speed;
-        } else {
-            self.speed += (speed - self.speed) * dt as f32 / (32. + dt as f32);
-        }
         if moved {
-            self.last_move = Some(now);
-            self.running = self.speed >= if self.running { 360. } else { 540. };
+            // 行为编号与唤醒优先级沿用实际追赶速度，渲染不依赖这两个阈值换姿势。
+            self.running = self.travel_speed >= if self.running { 360. } else { 540. };
         }
 
         // 两轴都要更新；大幅快速折返可以打断已经开始的呼噜。
@@ -153,12 +179,14 @@ impl Motion {
 pub struct Behavior {
     motion: Motion,
     active_at: i64,
+    seated_at: Option<i64>,
     buttons: u32,
     tap: Option<(u32, i64, Point)>,
     origin: Point,
     drag: Option<i64>,
     action: Option<Action>,
     started: i64,
+    roll_dir: f32,
     last_sound: [Option<i64>; 9],
 }
 
@@ -237,7 +265,10 @@ impl Behavior {
         match rest {
             SLEEP_AT.. => (11, cycle(rest - SLEEP_AT, 2400)),
             LIE_AT.. => (10, cycle(rest - LIE_AT, 800)),
-            2000.. => (0, cycle(rest - 2000, 2000)),
+            _ if self.seated_at.is_some() || rest >= SIT_AT => {
+                let since = self.seated_at.unwrap_or_else(|| self.active_at.saturating_add(SIT_AT));
+                (0, cycle(now.saturating_sub(since), 2000))
+            }
             _ => (8, cycle(now, 1600)),
         }
     }
@@ -261,11 +292,16 @@ impl Behavior {
         self.buttons = buttons;
         let input = down != 0 || wheel != 0 || volume_key;
         let point = tracking.cursor;
-        let (moved, shake) = self.motion.update(now, tracking, !input && buttons == 0 && !tracking.circling);
         let rest = now.saturating_sub(self.active_at);
+        let locked = rest >= LIE_AT || matches!(self.action,Some(SpinFall | Wake));
+        let (moved, shake) = self.motion.update(now, tracking, !locked && !input && buttons == 0 && !tracking.circling);
         // 小幅挪动可以吸引醒着的猫转头，但不会让它起步或从睡梦中跳起。
-        let waking = moved && rest >= LIE_AT;
-        if moved || input || buttons != 0 || busy || shake.is_some() || (tracking.looking && rest < LIE_AT) {
+        let waking = (tracking.wake || moved) && rest >= LIE_AT;
+        if waking || moved || input || buttons != 0 || busy || shake.is_some() {
+            self.seated_at = None;
+            self.active_at = now;
+        } else if tracking.looking && rest < LIE_AT {
+            // 坐下后近处绕行只推迟入睡，呼吸相位仍从坐下时算起。
             self.active_at = now;
         }
         if wheel != 0 || volume_key { self.tap = None; }
@@ -280,14 +316,14 @@ impl Behavior {
         };
         self.advance(now, held);
 
-        // 新按键可打断任何动作；强摇可打断呼噜、唤醒。连续输入不重置同一动作。
+        // 新按键可打断当前动作，强摇可打断呼噜。连续输入不重置同一动作。
         let next = if down != 0 {
             Some(self.press(now, point, down, buttons))
         } else if volume_key {
             Some(Meow)
         } else if wheel != 0 {
             Some(Roll)
-        } else if shake == Some(SpinFall) && matches!(self.action, None | Some(PurrTurn | Wake)) {
+        } else if shake == Some(SpinFall) && matches!(self.action, None | Some(PurrTurn)) {
             shake
         } else if self.action.is_none() && !dropped {
             if waking { Some(Wake) } else { shake }
@@ -302,6 +338,11 @@ impl Behavior {
             if self.action != Some(a) || repeat {
                 self.action = Some(a);
                 self.started = now;
+                if a == Roll { self.roll_dir = wheel.signum() as f32; }
+                if a == Wake && rest < SLEEP_AT {
+                    // 趴到一半被叫醒，从当前高度折返。
+                    self.started -= ((SLEEP_AT-rest)*a.duration()/800).min(a.duration()-1);
+                }
                 cue = a.cue();
             }
         } else if self.action.is_none() {
@@ -321,18 +362,8 @@ impl Behavior {
             else if before < 400 && age >= 400 { cue = Some(Cue::Fall); }
         }
         let cue = cue.and_then(|sound| self.sound(now, sound));
-        // 刚醒时轻移可以伸展；持续行走或长距离甩动直接从当前睡姿过渡到追逐。
-        if self.action == Some(Wake) && (tracking.bound.is_some() || self.motion.running
-            || (moved && now.saturating_sub(self.started) >= 110)) {
-            self.action = None;
-        }
-        // 摔倒后星星散去再起身，按键和新的远距离跳扑可以提前打断。
-        if self.action == Some(SpinFall) {
-            self.active_at = now;
-            if now.saturating_sub(self.started) >= 800 && tracking.bound.is_some() {
-                self.action = None;
-            }
-        }
+        // 追赶和远距离跳扑不能跳过撑起或晕倒的收尾。
+        if matches!(self.action,Some(SpinFall | Wake)) { self.active_at = now; }
         let (mut state, mut phase) = self.pose(now, busy);
         if let Some(p) = tracking.bound {
             // 伸爪、滚轮、摇晃等显式输入优先，不能每拍重置起跳时间。
@@ -341,7 +372,13 @@ impl Behavior {
                 phase = p;
             }
         }
-        Pose { state, phase, cue }
+        if state == 0 {
+            self.seated_at.get_or_insert_with(|| self.active_at.saturating_add(SIT_AT));
+        } else {
+            self.seated_at = None;
+        }
+        let seated_look = state == 0 && now.saturating_sub(self.active_at) < SIT_AT;
+        Pose { state, phase, speed: self.motion.speed(now), seated_look, roll_dir: self.roll_dir, cue }
     }
 }
 
@@ -350,13 +387,13 @@ mod tests {
     use super::*;
 
     fn travel(point: Point) -> Tracking {
-        Tracking { cursor: point, center: point, looking: false, circling: false, bound: None }
+        Tracking { cursor: point, center: point, looking: false, wake: false, circling: false, bound: None }
     }
 
     #[test]
     fn looking_is_not_a_step_or_a_wake_but_keeps_gestures() {
         let mut b = Behavior::new();
-        let mut aim = Tracking { cursor: (0., 0.), center: (0., 0.), looking: true, circling: false, bound: None };
+        let mut aim = Tracking { looking: true, ..travel((0.,0.)) };
         for i in 0..150 {
             aim.cursor.0 = (i % 8) as f32;
             expect(b.tick(i * 16, aim, 0, 0, 0, false, false), 8, None);
@@ -382,6 +419,26 @@ mod tests {
     fn expect(pose: Pose, state: u8, cue: Option<Cue>) {
         assert_eq!((pose.state, pose.cue), (state, cue));
         assert!((0.0..1.0).contains(&pose.phase));
+    }
+
+    #[test]
+    fn pointer_speed_drives_the_axis_at_equal_travel_speed_on_both_axes() {
+        for dt in [8,16,33] {
+            for mouse in [120.,560.,1100.,1500.] {
+                let mut b = Behavior::new();
+                for i in 0..=60 {
+                    let t = i*dt;
+                    let seconds = t as f32/1000.;
+                    let mut aim = travel((0.,seconds*mouse));
+                    aim.center = (seconds*200.,0.);
+                    let pose = b.tick(t,aim,0,0,0,false,false);
+                    if i == 60 {
+                        assert_eq!(pose.state,9);
+                        assert!((pose.speed-mouse).abs()<1.);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -414,8 +471,8 @@ mod tests {
         expect(step(&mut b, 15800, 0., 0, 0), 11, None);
         expect(step(&mut b, 40000, 0., 0, 0), 11, None);
         expect(step(&mut b, 40016, 1., 0, 0), 12, Some(Cue::Mew));
-        expect(step(&mut b, 40416, 1., 0, 0), 12, None);
-        expect(step(&mut b, 40816, 1., 0, 0), 8, None);
+        expect(step(&mut b, 40176, 1., 0, 0), 12, None);
+        expect(step(&mut b, 40206, 1., 0, 0), 8, None);
     }
 
     #[test]
@@ -498,9 +555,12 @@ mod tests {
             let wheel = if t < 400 { 120 } else { -120 };
             let pose = b.tick(t, travel((0., 0.)), 0, 0, wheel, false, false);
             assert_eq!(pose.phase, t as f32 / 800.);
+            assert_eq!(pose.roll_dir,1.);
             expect(pose, 17, (t == 0).then_some(Cue::Roll));
         }
-        expect(b.tick(800, travel((0., 0.)), 0, 0, -1, false, false), 17, Some(Cue::Roll));
+        let back = b.tick(800, travel((0., 0.)), 0, 0, -1, false, false);
+        assert_eq!(back.roll_dir,-1.);
+        expect(back, 17, Some(Cue::Roll));
         for t in (808..1308).step_by(8) {
             let pose = b.tick(t, travel((0., 0.)), 0, 0, 0, true, false);
             expect(pose, 16, (t == 808).then_some(Cue::Meow));
@@ -602,11 +662,13 @@ mod tests {
         b.tick(0,info,0,0,0,false,false);
         assert_eq!(b.tick(17000,info,0,0,0,false,false).state,11);
         info.cursor=(1800.,0.);
-        info.center=(1.,0.);
+        info.wake=true;
         info.bound=Some(0.);
-        let jump=b.tick(17016,info,0,0,0,false,false);
-        assert_eq!(jump.state,20);
-        assert_eq!(jump.cue,Some(Cue::Mew));
+        let wake=b.tick(17016,info,0,0,0,false,false);
+        assert_eq!(wake.state,12);
+        assert_eq!(wake.cue,Some(Cue::Mew));
+        assert_eq!(b.tick(17160,info,0,0,0,false,false).state,12);
+        info.wake=false;
         info.center=(690.,0.);
         info.bound=None;
         assert_eq!(b.tick(17440,info,0,0,0,false,false).state,1);

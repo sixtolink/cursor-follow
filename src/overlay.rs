@@ -170,8 +170,11 @@ mod tests {
     #[test]
     fn projected_tail_cannot_cover_face_from_behind() {
         let pad = Pad::load();
-        let s = rig::Rig::default().sample(0, 8, 0., -std::f32::consts::FRAC_PI_2);
+        let mut s = rig::Rig::default().sample(0, 8, 0., -std::f32::consts::FRAC_PI_2);
         assert!(s.tail[8].z < s.head.z);
+        // 俯视时朝下走的尾尖在头顶上方。固定一个真正与脸重合的位置，
+        // 分别把挂件放在头部两侧，校验深度而非要求它也被自己的尾巴挡住。
+        s.tail[8] = rig::Joint { x:s.head.x, y:s.head.y-14., z:s.head.z-48. };
         for size in [64,96,128,224] {
             let layout = Layout::new(size);
             let mut buffer = vec![0u8; layout.buffer_len()];
@@ -180,9 +183,13 @@ mod tests {
             blit(&mut buffer, layout, frame, &s, None, pad.w, pad.h);
             let a = buffer.clone();
             blit(&mut buffer, layout, frame, &s, Some((pad.data[0], 5.)), pad.w, pad.h);
-            let b = buffer;
-            assert!(b.chunks_exact(4).all(|p| p[..3].iter().all(|&v| v <= p[3])));
-            assert!(a.chunks_exact(4).zip(b.chunks_exact(4)).all(|(p,q)| p[3] < 255 || p == q));
+            assert!(buffer.chunks_exact(4).all(|p| p[..3].iter().all(|&v| v <= p[3])));
+            let unchanged = |b: &[u8]| a.chunks_exact(4).zip(b.chunks_exact(4)).all(|(p,q)| p[3] < 255 || p == q);
+            assert!(unchanged(&buffer));
+            let mut front = s;
+            front.tail[8].z = s.head.z + 48.;
+            blit(&mut buffer, layout, frame, &front, Some((pad.data[0], 5.)), pad.w, pad.h);
+            assert!(!unchanged(&buffer));
         }
     }
 }

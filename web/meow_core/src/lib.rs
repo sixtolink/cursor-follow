@@ -137,7 +137,7 @@ impl MeowCore {
     /// - `screen_w × screen_h`：画板像素尺寸，可每帧变化（变化时重建画板缓冲，frame_len 随之变）。
     /// - `buttons`：按住掩码 L=1 / R=2 / M=4；`pressed`：自上一 tick 以来按下的边沿掩码（同位序）。
     ///   双击（60–300ms 内原地两次按同一键）由核心自己识别为扑抓 / 竖耳 / 跳跃，页面只报边沿。
-    /// - `wheel`：自上一 tick 的滚轮方向 -1 / 0 / +1（横竖都算，只看符号）。
+    /// - `wheel`：浏览器滚轮增量的符号，向上为负（前空翻），向下为正（后空翻）。
     /// - `meow`：本 tick 触发喵叫传 1（代替音量键）；`busy`：指针处于忙碌状态传 1。
     ///
     /// 每 tick 先把画板清为全透明，再按桌面版窗口放置语义合成猫：精灵左上角 = 跟随位置，
@@ -183,14 +183,16 @@ impl MeowCore {
             cursor: (point.0 as f32, point.1 as f32),
             center: (cx, cy),
             looking: self.follow.looking,
+            wake: self.follow.wake,
             circling: self.follow.circling(),
             bound: self.follow.bound_phase(t),
         };
         let (buttons, pressed) = ((buttons & 31) as u32, (pressed & 31) as u32);
-        let pose = self.cat_state.tick(t, tracking, buttons, pressed, wheel, meow != 0, busy != 0);
-        let yaw = self.follow.yaw();
-        let mut s = self.rig.sample(t, pose.state, pose.phase, yaw);
-        if pose.state == 8 {
+        let pose = self.cat_state.tick(t, tracking, buttons, pressed, -wheel.signum(), meow != 0, busy != 0);
+        self.follow.set_pose(pose.state);
+        let yaw = self.follow.pose_yaw(pose.state);
+        let mut s = self.rig.sample_action(t, pose.state, pose.phase, yaw, pose.speed, pose.seated_look, pose.roll_dir);
+        if matches!(pose.state, 0 | 8) {
             if let Some(phase) = self.follow.delight(t) { s.greet(phase); }
         }
         // 额外离地高度不参与跟随反馈（同桌面版）：只作用于合成位置，且不越过画板上边。

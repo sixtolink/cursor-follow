@@ -1,5 +1,4 @@
 //! 小猫的跟随算法（纯逻辑，三平台共用）：运动取真实位移，不取窗口左上角与鼠标的距离。
-//! 从 pointer.rs 拆出（docs/架构/平台抽象层.md §8 任务 4），代码未改。
 
 use std::f32::consts::{PI, TAU};
 
@@ -12,6 +11,8 @@ pub struct Follow {
     aim: f32,
     gaze: (f32, f32),
     pub walking: bool,
+    pose: Option<u8>,
+    pub wake: bool,
     velocity: (f32, f32),
     last_cursor: (f32, f32),
     cursor_speed: f32,
@@ -32,6 +33,11 @@ fn angle_delta(from: f32, to: f32) -> f32 {
 impl Follow {
     pub fn yaw(&self) -> f32 { self.yaw }
 
+    pub fn pose_yaw(&self, state: u8) -> f32 {
+        // 空翻锁定起跳时的实际方向，其他动作沿平滑过的视线转向。
+        if state == 17 { self.aim } else { self.yaw() }
+    }
+
     pub fn bound_phase(&self, now: i64) -> Option<f32> {
         let elapsed = now.saturating_sub(self.bound_start?);
         (0..410).contains(&elapsed).then_some(elapsed as f32 / 410.)
@@ -45,6 +51,23 @@ impl Follow {
     }
 
     pub fn center(&self) -> (f32, f32) { self.pos }
+
+    // 下一帧在积分位置和转向之前就要知道能否起步。
+    pub fn set_pose(&mut self, state: u8) {
+        if matches!(state,10..=12 | 14) && self.pose != Some(state) {
+            self.velocity = (0.,0.);
+            self.walking = false;
+            self.bound_start = None;
+            self.bound_ready = false;
+            self.calm_ms = 0.;
+            self.aim = self.yaw;
+            self.pleased = None;
+            self.orbit = 0.;
+            self.lap = 0.;
+            self.gaze = self.last_cursor;
+        }
+        self.pose = Some(state);
+    }
 
     pub fn update(&mut self, point: (i32, i32), screen: (i32, i32, i32, i32),
                   size: i32, speed: i32, now: i64) -> (i32, i32) {
@@ -67,13 +90,24 @@ impl Follow {
         self.cursor_speed += (movement/dt - self.cursor_speed)*filter;
         let (dx, dy) = (x - self.pos.0, y - self.pos.1);
         let dist = dx.hypot(dy);
+        self.wake = false;
+        if matches!(self.pose,Some(10..=12 | 14)) {
+            // 睡着、撑起和晕倒都留在原地。记录最新输入，但不积攒速度或转角。
+            let moved = (x-self.gaze.0).hypot(y-self.gaze.1);
+            self.wake = matches!(self.pose,Some(10 | 11)) && dist > 0.68*w
+                && moved >= (0.035*w).max(2.);
+            self.cursor_speed = 0.;
+            self.looking = false;
+            return ((self.pos.0-r).round() as i32,(self.pos.1-r).round() as i32);
+        }
         let stop = 0.43*w;
         // 先求允许停留的最近位置，再沿路追它；切屏不把猫钳到另一块屏的边界。
         let gap = stop.min(dist) / dist.max(0.001);
         let gx = fit(x - dx*gap, left, right) - self.pos.0;
         let gy = fit(y - dy*gap, top, bottom) - self.pos.1;
         let remaining = gx.hypot(gy);
-        self.walking = remaining > 0.45 && (self.walking || dist > 0.68*w
+        let start = if self.pose == Some(0) { 0.95*w } else { 0.68*w };
+        self.walking = remaining > 0.45 && (self.walking || dist > start
             || self.pos.0 < left as f32 || self.pos.0 >= right as f32
             || self.pos.1 < top as f32 || self.pos.1 >= bottom as f32);
         let (ux,uy) = (gx/remaining.max(0.001), gy/remaining.max(0.001));

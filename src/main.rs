@@ -142,7 +142,7 @@ fn tray_frame() -> Vec<u8> {
     let coat = cat::coat(COAT.load(Relaxed));
     let mut c = canvas::Canvas::new(SPR);
     c.clear();
-    face::draw(&mut c, (48.,49.), -1.4, 0., [0.,0.], 0., 0., 0, coat);
+    face::draw(&mut c, (48.,49.), -1.4, 0., 0., [0.,0.], 0., 0., 0, coat);
     c.finish(coat.ink).to_vec()
 }
 
@@ -394,10 +394,12 @@ impl App {
             cursor: (pt.0 as f32 / dpi, pt.1 as f32 / dpi),
             center: (cx / dpi, cy / dpi),
             looking: self.follow.looking,
+            wake: self.follow.wake,
             circling: self.follow.circling(),
             bound: self.follow.bound_phase(t),
         };
         let pose = self.cat_state.tick(t, tracking, buttons, pressed, wheel, meow, d.busy_cursor());
+        self.follow.set_pose(pose.state);
         if let Some(cue) = pose.cue {
             if audible && self.sync.live { self.audio.play(cue, VOLUME.load(Relaxed) as u8); }
         }
@@ -418,14 +420,14 @@ impl App {
             let n = ((t - pad_since) / if pad_id == 100 { 200 } else { 62 }) as usize;
             frames.start + if (101..=105).contains(&pad_id) { n.min(frames.len() - 1) } else { n % frames.len() }
         });
-        let yaw = self.follow.yaw();
+        let yaw = self.follow.pose_yaw(pose.state);
         let settled = matches!(pose.state, 0 | 8 | 11) && !self.follow.walking
             && (yaw-self.last_yaw).abs() < 0.001 && !self.follow.looking;
         // 睡眠和静坐仅需较低刷新率；新输入、换肤、转身和过渡不等下一拍。
         if settled && pose.state == self.last_state && self.last_pad == pad_idx
             && self.last_paint.is_some_and(|p| t-p < 31) { return Flow::Continue; }
-        let mut s = self.rig.sample(t, pose.state, pose.phase, yaw);
-        if pose.state == 8 {
+        let mut s = self.rig.sample_action(t, pose.state, pose.phase, yaw, pose.speed, pose.seated_look, pose.roll_dir);
+        if matches!(pose.state, 0 | 8) {
             if let Some(phase) = self.follow.delight(t) { s.greet(phase); }
         }
         // 额外离地高度不参与跟随反馈，否则落地时会拉回指针、改变步态。
@@ -506,6 +508,70 @@ fn main() {
 mod tests {
     use super::*;
 
+    fn follow_frame(f: &mut follow::Follow, b: &mut behavior::Behavior,
+                    t: i64, pt: (i32,i32)) -> behavior::Pose {
+        f.update(pt,(0,0,1920,1080),96,1,t);
+        let input = behavior::Tracking {
+            cursor:(pt.0 as f32,pt.1 as f32), center:f.center(), wake:f.wake,
+            looking:f.looking, circling:f.circling(), bound:f.bound_phase(t),
+        };
+        let pose = b.tick(t,input,0,0,0,false,false);
+        f.set_pose(pose.state);
+        pose
+    }
+
+    #[test]
+    fn seated_orbit_keeps_the_anchor_and_restarts_only_the_sleep_timer() {
+        let (mut f,mut b) = (follow::Follow::default(),behavior::Behavior::new());
+        for t in [0,2000,2300] { follow_frame(&mut f,&mut b,t,(400,400)); }
+        let (x,y) = f.center();
+        let mut pt = (0,0);
+        let mut greeted = false;
+        for i in 0..=144 {
+            let a = std::f32::consts::TAU*i as f32/72.;
+            pt = ((x-80.*a.cos()).round() as i32,(y-80.*a.sin()).round() as i32);
+            let t = 2400+i*20;
+            let p = follow_frame(&mut f,&mut b,t,pt);
+            assert!(p.state==0 && p.seated_look && p.speed==0.);
+            assert_eq!(f.center(),(x,y));
+            greeted |= f.delight(t).is_some();
+        }
+        assert!(greeted);
+        assert_eq!(follow_frame(&mut f,&mut b,7500,pt).state,0);
+        assert_eq!(follow_frame(&mut f,&mut b,20300,pt).state,10);
+        assert_eq!(follow_frame(&mut f,&mut b,21100,pt).state,11);
+        let facing = f.yaw();
+        for t in (21110..21300).step_by(10) {
+            let p = follow_frame(&mut f,&mut b,t,(1540,850));
+            assert_eq!(p.state,12);
+            assert_eq!((f.center(),f.yaw()),((x,y),facing));
+        }
+        follow_frame(&mut f,&mut b,21300,(1540,850));
+        let p = follow_frame(&mut f,&mut b,21310,(1540,850));
+        assert!(matches!(p.state,1|9) && f.center().0>x);
+    }
+
+    #[test]
+    fn fall_ignores_flicks_and_turns_until_the_animation_finishes() {
+        let (mut f,mut b) = (follow::Follow::default(),behavior::Behavior::new());
+        let mut state = 8;
+        for i in 0..=4 {
+            state = follow_frame(&mut f,&mut b,i*60,(500+90*(i%2) as i32,400)).state;
+        }
+        assert_eq!(state,14);
+        let anchor = (f.center(),f.yaw());
+        for i in 1..150 {
+            let pt = if i%2==0 {(100,100)} else {(1750,850)};
+            let t = 240+16*i;
+            assert_eq!(follow_frame(&mut f,&mut b,t,pt).state,14);
+            assert_eq!((f.center(),f.yaw()),anchor);
+            assert!(!f.walking && f.bound_phase(t).is_none());
+        }
+        follow_frame(&mut f,&mut b,2640,(1750,850));
+        let p = follow_frame(&mut f,&mut b,2656,(1750,850));
+        assert!(matches!(p.state,1|9) && f.center().0>anchor.0.0);
+    }
+
     #[test]
     fn all_vector_coats_work_at_fractional_times_and_angles() {
         let mut c = canvas::Canvas::new(96);
@@ -552,7 +618,7 @@ mod tests {
             let point = if i<90 { ((x-43.*a.cos()) as i32,(y-43.*a.sin()) as i32) } else { (2300,400) };
             f.update(point,bounds,96,1,t);
             let tracking = behavior::Tracking { cursor: (point.0 as f32,point.1 as f32), center: f.center(),
-                looking: f.looking, circling: f.circling(), bound: f.bound_phase(t) };
+                looking: f.looking, wake: f.wake, circling: f.circling(), bound: f.bound_phase(t) };
             let down = u32::from(i==91);
             let pose = b.tick(t,tracking,down,down,0,false,false);
             assert_eq!(pose.state, if i<90 {8} else if i==90 {20} else {2});
