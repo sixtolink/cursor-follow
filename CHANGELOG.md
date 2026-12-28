@@ -1,5 +1,11 @@
 # 喵随 MeowFollow
 
+## v0.8.2
+
+- 右键托盘猫头，选择「官网下载页」即可直达[喵随官网下载区](https://meowf.lwertp.com/#download)。菜单仍会显示当前版本号。
+- 自动更新优先从杭州下载，下载失败或校验不通过时会尝试 GitHub 上的同版本安装包。两条线路使用同一份签名清单校验文件。
+- 更正灵感来源。喵随的交互设计受 [Bitan Paul（@bitan_builds）](https://x.com/bitan_builds) 在 X 上发布的 [Cat Cursor 演示](https://x.com/bitan_builds/status/2136065279038029899) 启发。喵随独立开发，未使用原作的代码或素材。
+
 ## v0.8.1
 
 - 落地声换成了猫咪跑跳时的真实录音。上一版这个动作使用了手指敲击鼠标垫的拟音。现在 9 种互动音效共使用 11 段真猫实录，均可离线播放。[录音与 CC0 来源](https://github.com/sixtolink/cursor-follow/blob/v0.8.1/sounds/README.md)

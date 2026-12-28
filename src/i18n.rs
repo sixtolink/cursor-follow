@@ -59,7 +59,7 @@ pub fn update_manual() -> &'static str { pick("无法安装，点此重试", "Ca
 pub fn update_reverted() -> &'static str { pick("新版未能启动，已恢复原版本。", "The update could not start. The previous version was restored.") }
 pub fn update_new_menu(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("安装 {v} 并重启") } else { format!("Install {v} and restart") } }
 pub fn update_progress(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("正在下载并验证 {v}…") } else { format!("Downloading and verifying {v}…") } }
-pub fn downloads() -> &'static str { pick(concat!("下载页 · 当前 v", env!("CARGO_PKG_VERSION")), concat!("Downloads · Current v", env!("CARGO_PKG_VERSION"))) }
+pub fn downloads() -> &'static str { pick(concat!("官网下载页 · 当前 v", env!("CARGO_PKG_VERSION")), concat!("Official downloads · Current v", env!("CARGO_PKG_VERSION"))) }
 
 
 #[cfg(test)]

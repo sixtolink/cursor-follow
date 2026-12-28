@@ -32,9 +32,11 @@ Choose your platform on the [download page](https://meowf.lwertp.com/#download).
 
 For v0.7.0 and earlier, quit MeowFollow and replace the program once in its original location. Keep `MeowFollow.ini` beside the Windows executable. macOS and Linux continue to use the same per-user configuration.
 
-Starting with v0.8.0, MeowFollow checks for stable releases in the background, verifies the website manifest signature and archive checksum, then restarts in place with your settings and visibility intact. Builds from this branch try Hangzhou first and fall back to the same release on GitHub. The published v0.8.0 and v0.8.1 clients download updates from GitHub only. If GitHub is unreachable, use the download page above.
+Starting with v0.8.0, MeowFollow checks for stable releases in the background, verifies the website manifest signature and archive checksum, then restarts in place with your settings and visibility intact.
 
-Automatic updates default to on and respect your previous update preference. Turn off **Auto-update and restart** in the tray for manual confirmation. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar). The tray also links to manual downloads.
+Starting with v0.8.2, right-click the tray icon and choose **Official downloads** to open the [download section on our website](https://meowf.lwertp.com/#download). Automatic updates try Hangzhou first and fall back to the same release on GitHub. Versions 0.8.0 and 0.8.1 download updates from GitHub only. If GitHub is unreachable, download the update from our website.
+
+Automatic updates default to on and respect your previous update preference. Turn off **Auto-update and restart** in the tray for manual confirmation. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar).
 
 ## Building
 
@@ -56,7 +58,9 @@ Run `.\release.ps1` for local checks. Use `.\release.ps1 -Publish` on a clean, s
 
 ## Inspiration
 
-Inspired by **Bitan Paul's Cat Cursor** (@bitan_builds, <https://github.com/brocketdesign/cat-cursor>) — the app that replaces your pointer with a cat that chases it and reacts to what you do. This is an independent implementation; all code and art are our own and none of its assets are used. Character design by 灼晚, with concept images generated locally by ComfyUI (SDXL).
+MeowFollow was inspired by the [Cat Cursor demo](https://x.com/bitan_builds/status/2136065279038029899) that [Bitan Paul (@bitan_builds)](https://x.com/bitan_builds) shared on X. The cat follows the pointer, swats when you click and meows when you change the volume.
+
+We developed MeowFollow independently and used no code or assets from Cat Cursor. 灼晚 designed the cats with reference to concept art generated locally using ComfyUI (SDXL).
 
 ## License
 
