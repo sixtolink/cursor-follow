@@ -36,7 +36,8 @@ const ID_SPEED0: MenuId = 20;
 const ID_VOL0: MenuId = 30;
 const ID_COAT0: MenuId = 40;
 // 品种只在末尾追加，后面的菜单编号随品种数顺延。
-const ID_LANG0: MenuId = ID_COAT0 + cat::COATS.len() as MenuId;
+const ID_REMOVE_COAT0: MenuId = ID_COAT0 + cat::COATS.len() as MenuId;
+const ID_LANG0: MenuId = ID_REMOVE_COAT0 + cat::COATS.len() as MenuId;
 const ID_RELEASES: MenuId = ID_LANG0 + 3;
 const ID_UPDATE_NOTIFY: MenuId = ID_RELEASES + 1;
 const ID_UPDATE_NOTES: MenuId = ID_RELEASES + 2;
@@ -104,14 +105,29 @@ impl UpdateMenu {
     }
 }
 
+fn coat_menu(packs: &coat_packs::Packs, current: i32) -> MenuItem {
+    let mut items = Vec::new();
+    let mut remove = Vec::new();
+    for (i, k) in cat::COATS.iter().enumerate() {
+        let selected = current == i as i32;
+        items.push(item(ID_COAT0 + i as MenuId, i18n::coat_label(i, k.name, packs.state(i)), selected));
+        if packs.removable(i) {
+            remove.push(item(ID_REMOVE_COAT0 + i as MenuId, i18n::remove_pack(i, k.name, selected), false));
+        }
+    }
+    if !remove.is_empty() {
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::Sub { label: i18n::remove_packs().into(), items: remove });
+    }
+    MenuItem::Sub { label: i18n::breeds().into(), items }
+}
+
 fn menu_model(updates: &UpdateMenu, packs: &coat_packs::Packs) -> Vec<MenuItem> {
     let status = &updates.status;
     let pointer = SUPPORTS_POINTER_REPLACE.load(Relaxed);
     let mut v = vec![item(ID_TOGGLE, i18n::toggle(), VISIBLE.load(Relaxed))];
     if pointer { v.push(item(ID_POINTER, i18n::pointer(), REPLACE.load(Relaxed))); }
-    let coat = COAT.load(Relaxed);
-    v.push(MenuItem::Sub { label: i18n::breeds().into(), items: cat::COATS.iter().enumerate()
-        .map(|(i, k)| item(ID_COAT0 + i as MenuId, i18n::coat_label(i, k.name, packs.state(i)), coat == i as i32)).collect() });
+    v.push(coat_menu(packs, COAT.load(Relaxed)));
     v.push(item(ID_PAD, i18n::pad(), SHOW_PAD.load(Relaxed)));
     v.push(item(ID_SOUND, i18n::sound(), SOUND.load(Relaxed)));
     let volume = VOLUME.load(Relaxed);
@@ -128,12 +144,14 @@ fn menu_model(updates: &UpdateMenu, packs: &coat_packs::Packs) -> Vec<MenuItem> 
     v.push(MenuItem::Sub { label: i18n::language().into(), items: vec![
         item(ID_LANG0, i18n::lang_auto(), lg == 0), item(ID_LANG0 + 1, "中文", lg == 1), item(ID_LANG0 + 2, "English", lg == 2)] });
     let notify = update::NOTIFY.load(Relaxed);
+    let pin_notes = updates.updated && notify
+        && !matches!(status, update::Status::Available(_) | update::Status::Downloading(_));
     match status {
         update::Status::Available(tag) => v.insert(0, item(updates.install_id, i18n::update_new_menu(tag), false)),
         update::Status::Downloading(tag) => v.insert(0, MenuItem::Item {
             id: ID_UPDATE_CHECK, label: i18n::update_progress(tag), checked: false, enabled: false,
         }),
-        _ if updates.updated && notify => v.insert(0, item(ID_UPDATE_NOTES, i18n::update_notes(), false)),
+        _ if pin_notes => v.insert(0, item(ID_UPDATE_NOTES, i18n::update_notes(), false)),
         _ => {}
     }
     if !matches!(status, update::Status::Downloading(_)) {
@@ -148,6 +166,7 @@ fn menu_model(updates: &UpdateMenu, packs: &coat_packs::Packs) -> Vec<MenuItem> 
     }
     v.push(item(ID_UPDATE_NOTIFY, i18n::update_notify(), notify));
     v.push(item(ID_UPDATE_AUTO, i18n::update_auto(), update::AUTO.load(Relaxed)));
+    if !pin_notes { v.push(item(ID_UPDATE_NOTES, i18n::changelog(), false)); }
     v.push(item(ID_RELEASES, i18n::downloads(), false));
     v.push(MenuItem::Separator);
     v.push(item(ID_AUTOSTART, i18n::autostart(), AUTOSTART.load(Relaxed)));
@@ -375,6 +394,28 @@ impl App {
         self.last_paint = None;
     }
 
+    fn remove_coat(&mut self, d: &mut dyn Desktop, id: u8) {
+        if !self.packs.removable(id as usize) { return; }
+        let current = self.kind == i32::from(id);
+        // 当前包必须先能清除保存的选择，否则下次启动会重新下载。
+        let saved = d.get_setting("coat", 0);
+        if current && saved != 0 {
+            d.set_setting("coat", 0);
+            if d.get_setting("coat", saved) != 0 {
+                platform::alert(i18n::remove_pack_failed());
+                return;
+            }
+        }
+        if !self.packs.remove(id) {
+            if current && saved != 0 { d.set_setting("coat", saved); }
+            platform::alert(i18n::remove_pack_failed());
+        } else if current {
+            // 清除先前等待切换的选择，后台下载完成后仍停在默认猫。
+            self.packs.select(0);
+            self.switch_coat(d, 0);
+        }
+    }
+
     fn run(&mut self, d: &mut dyn Desktop, updated: bool, rollback: bool) {
         self.updates.updated = updated;
         // 启动时先显示默认猫；仅恢复上次选择，断网时保留原设置。
@@ -421,8 +462,11 @@ impl App {
             Event::Menu(id) if id >= ID_INSTALL_FIRST => {
                 if let Some(request) = self.updates.install(id) { self.check_updates(request); }
             }
-            Event::Menu(id) if (ID_COAT0..ID_LANG0).contains(&id) => {
+            Event::Menu(id) if (ID_COAT0..ID_REMOVE_COAT0).contains(&id) => {
                 if let Some(id) = self.packs.select((id - ID_COAT0) as u8) { self.switch_coat(d, id); }
+            }
+            Event::Menu(id) if (ID_REMOVE_COAT0..ID_LANG0).contains(&id) => {
+                self.remove_coat(d, (id - ID_REMOVE_COAT0) as u8);
             }
             Event::Coat(id, cached) => {
                 if let Some(id) = self.packs.complete(id, cached) { self.switch_coat(d, id); }
@@ -738,6 +782,26 @@ mod tests {
     }
 
     #[test]
+    fn remove_submenu_contains_only_cached_packs_and_disappears_when_empty() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("meow-coat-menu-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("12.txt"), cat::PACKS[12]).unwrap();
+        let mut packs = coat_packs::Packs::in_dir(Some(dir.clone()));
+        let MenuItem::Sub { items, .. } = coat_menu(&packs, 12) else { panic!() };
+        assert!(matches!(&items[12], MenuItem::Item { id, checked: true, .. } if *id == ID_COAT0 + 12));
+        assert!(matches!(items[cat::COATS.len()], MenuItem::Separator));
+        let Some(MenuItem::Sub { items: remove, .. }) = items.last() else { panic!() };
+        assert!(matches!(remove.as_slice(), [MenuItem::Item { id, checked: false, enabled: true, .. }]
+            if *id == ID_REMOVE_COAT0 + 12 && *id < ID_LANG0));
+        assert!(packs.remove(12));
+        let MenuItem::Sub { items, .. } = coat_menu(&packs, 0) else { panic!() };
+        assert_eq!(items.len(), cat::COATS.len());
+        assert!(matches!(&items[0], MenuItem::Item { checked: true, .. }));
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn menu_model_hides_windows_only_items_off_windows() {
         let packs = coat_packs::Packs::new();
         fn ids(items: &[MenuItem]) -> Vec<MenuId> {
@@ -755,6 +819,7 @@ mod tests {
         let all = ids(&menu_model(&UpdateMenu::new(), &packs));
         assert!(!all.contains(&ID_POINTER) && !all.contains(&ID_RESTORE));
         assert!(all.contains(&ID_TOGGLE) && all.contains(&ID_UPDATE_CHECK) && all.contains(&ID_QUIT));
+        assert_eq!(all.iter().filter(|&&id| id == ID_UPDATE_NOTES).count(), 1);
         assert!(all.contains(&ID_UPDATE_AUTO) && all.contains(&ID_UPDATE_NOTIFY) && all.contains(&ID_RELEASES));
         SUPPORTS_POINTER_REPLACE.store(true, Relaxed);
         let all = ids(&menu_model(&UpdateMenu::new(), &packs));
@@ -766,11 +831,14 @@ mod tests {
         assert_eq!(all[all.len() - 3..], [ID_AUTOSTART, ID_RESTORE, ID_QUIT]);
         let mut updates = UpdateMenu::new();
         updates.updated = true;
-        assert_eq!(ids(&menu_model(&updates, &packs))[0], ID_UPDATE_NOTES);
+        let after_install = ids(&menu_model(&updates, &packs));
+        assert_eq!(after_install[0], ID_UPDATE_NOTES);
+        assert_eq!(after_install.iter().filter(|&&id| id == ID_UPDATE_NOTES).count(), 1);
         updates.refresh(update::Status::Available("v999.1.0".into()), false);
         let menu = menu_model(&updates, &packs);
         assert!(matches!(&menu[0], MenuItem::Item { id, label, enabled: true, .. } if *id == updates.install_id && label.contains("v999.1.0")));
         assert!(ids(&menu).contains(&ID_UPDATE_CHECK));
+        assert!(ids(&menu).contains(&ID_UPDATE_NOTES));
         assert!(!all.contains(&updates.install_id));
     }
 

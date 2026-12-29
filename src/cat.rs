@@ -14,12 +14,24 @@ pub const ABYSSINIAN: u8 = 11;
 pub const MUNCHKIN: u8 = 12;
 
 impl Coat {
-    // 金渐层像烤面包，奶油色底毛经蜂蜜金过渡到焦糖棕。头顶和脊背共用色阶。
+    // 让蜂蜜金占据大半个过渡区，最深的焦糖色留给毛尖。
     pub(crate) fn toasted(&self, t: f32) -> u32 {
-        let ramp = [self.bib, self.light, self.fur, self.shade, self.stripe];
-        let x = 4.*t.clamp(0.,1.);
-        let i = (x as usize).min(3);
-        face::mix(ramp[i],ramp[i+1],x-i as f32)
+        let t = t.clamp(0.,1.);
+        if t < 0.27 { face::mix(self.bib,self.light,t/0.27) }
+        else if t < 0.57 { face::mix(self.light,self.fur,(t-0.27)/0.30) }
+        else if t < 0.83 { face::mix(self.fur,self.shade,(t-0.57)/0.26) }
+        else { face::mix(self.shade,self.stripe,(t-0.83)/(1.-0.83)) }
+    }
+
+    // 金渐层需要较细的色阶，避免大面积的暖色渐变出现断层。其余品种保留原调色板。
+    pub(crate) fn palette(&self, color: impl Fn(f32) -> u32) -> impl Fn(f32) -> u32 {
+        let mut tones = [0; 128];
+        let steps = if self.kind == GOLDEN_SHADED { 127 } else { 47 };
+        for (i, shade) in tones[..=steps].iter_mut().enumerate() {
+            let t = i as f32 / steps as f32;
+            *shade = if self.kind == GOLDEN_SHADED { self.toasted(t) } else { color(t) };
+        }
+        move |t: f32| tones[(t.clamp(0.,1.)*steps as f32) as usize]
     }
 }
 
@@ -46,7 +58,8 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let depth = |i: usize| s.tail[i].z + s.tail[i+1].z;
     order.sort_by(|&i,&j| depth(i).total_cmp(&depth(j)));
     let radius = |i: usize| match k.kind {
-        2 | 5 | GOLDEN_SHADED | MUNCHKIN => 6.,
+        2 | 5 | MUNCHKIN => 6.,
+        GOLDEN_SHADED => [5.8,6.4,6.8,7.1,7.4,7.5,7.4,7.,6.4][i],
         6 => [4.8,6.3,8.7,10.,10.4,10.,9.5,8.4,6.1][i],
         MAINE_COON => [6.,8.,10.,11.,11.5,11.,10.,8.4,5.8][i],
         DEVON_REX => 4.5 - 0.23*i as f32,
@@ -86,7 +99,7 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
                 MAINE_COON if along > 7.1 => k.light,
                 MAINE_COON if (dx*v-dy*u) > 0.38*r*length => k.fur,
                 MAINE_COON if along < 2.5 => k.stripe,
-                GOLDEN_SHADED => k.toasted(0.48 + 0.62*(along/8.).powi(3) - 0.12*v/r),
+                GOLDEN_SHADED => k.toasted(0.50 + 0.50*(along/8.).powi(3) - 0.12*v/r + 0.05*u/r),
                 DEVON_REX if along > 6.8 => k.stripe,
                 ABYSSINIAN => face::mix(k.fur,k.stripe,((along-3.5)/3.).clamp(0.,1.)),
                 MUNCHKIN if along > 7. || along % 2. < 0.7 => k.stripe,
@@ -119,7 +132,7 @@ fn taper(c: &mut Canvas, a: Point, b: Point, r: f32, q: f32, color: u32) {
 }
 
 fn leg_color(k: &Coat, far: f32) -> u32 {
-    if k.kind == GOLDEN_SHADED { return face::mix(k.light,k.fur,far); }
+    if k.kind == GOLDEN_SHADED { return k.toasted(0.22+0.26*far); }
     let dark = if k.kind == 4 { face::mix(k.fur,k.ink,0.21) } else { k.shade };
     face::mix(k.fur, dark, far)
 }
@@ -207,12 +220,11 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
     let (sn,cs) = s.roll.sin_cos();
     let (sp,cp) = Skeleton::elevation(s.view);
     let shade = if k.kind == 4 {face::mix(k.fur,k.ink,0.18)} else {k.shade};
-    let tones: [u32; 48] = std::array::from_fn(|i| {
-        let t = i as f32 / 47.;
-        if k.kind == GOLDEN_SHADED { return k.toasted(t); }
+    let tone_color = k.palette(|t| {
         if t < 0.62 { face::mix(shade,k.fur,t/0.62) }
         else { face::mix(k.fur,k.light,(t-0.62)*1.45) }
     });
+    let side = s.yaw.cos().abs();
     let extent = rump + 3.;
     let min = (a.x.min(b.x).min(s.waist.x)-extent,a.y.min(b.y).min(s.waist.y)-extent);
     let max = (a.x.max(b.x).max(s.waist.x)+extent,a.y.max(b.y).max(s.waist.y)+extent);
@@ -234,8 +246,17 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
         let up = cp*(sn*nx - cs*ny) + sp*nz;
         let light = 0.55 - 0.09*nx - 0.18*ny + 0.18*nz;
         // 背部着色跟随脊柱翻转，两侧和腹部留浅色。
-        let tone = if k.kind == GOLDEN_SHADED { 0.29 + 0.64*up + 0.04*nx } else { light };
-        let fur = tones[(tone.clamp(0.,1.)*47.) as usize];
+        let tone = if k.kind == GOLDEN_SHADED {
+            let ridge = up.max(0.).powi(6);
+            let highlight = (1.-2.4*(nx+0.45).powi(2)-3.6*(up-0.66).powi(2)).max(0.);
+            // 交错的浅短毛贴在躯干曲面上，沿脊柱和肋侧移动。
+            let row = 12.*up + 0.05*along;
+            let pitch = along*0.25 + 0.37*row.floor();
+            let tip = (1.-3.8*(pitch-pitch.round()).abs()-3.2*(row.fract()-0.5).abs()).max(0.);
+            let tips = 0.064*tip*up.max(0.)*(1.-ridge)*side;
+            0.32 + 0.50*up + 0.085*ridge + 0.03*nx - 0.075*highlight - tips
+        } else { light };
+        let fur = tone_color(tone);
         let bar = |center: f32, width: f32| (along - center - 6.*(1.-up)).abs() < width;
         Some(match k.kind {
             ABYSSINIAN => {
@@ -540,6 +561,20 @@ mod tests {
         let (a,b) = (index(h), index(p));
         assert_eq!(&initial[a..a+4], &second[a..a+4]);
         assert_ne!(&initial[b..b+4], &second[b..b+4]);
+    }
+
+    #[test]
+    fn golden_shading_has_a_smooth_honey_center_and_a_dark_tip() {
+        let k = fixture(GOLDEN_SHADED as usize);
+        let shade = k.palette(|_| unreachable!());
+        assert_eq!(shade(0.), k.bib);
+        assert_eq!(shade(1.), k.stripe);
+        let green = |t| (shade(t) >> 8) as i32 & 255;
+        assert!((175..200).contains(&green(0.5)));
+        for i in 1..128 {
+            let step = green((i-1) as f32/127.) - green(i as f32/127.);
+            assert!((0..=4).contains(&step), "tone {i}: {step}");
+        }
     }
 
     #[test]

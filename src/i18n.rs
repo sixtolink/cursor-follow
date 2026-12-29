@@ -43,6 +43,16 @@ pub fn coat_label(i: usize, zh: &'static str, state: crate::coat_packs::State) -
     };
     format!("{name} · {status}")
 }
+pub fn remove_packs() -> &'static str { pick("删除品种包", "Remove coat packs") }
+pub fn remove_pack(i: usize, zh: &'static str, current: bool) -> String {
+    let name = coat(i, zh);
+    let action = pick("删除", "Remove");
+    let suffix = if current { pick("，切回橘白虎斑", " and switch to Orange tabby") } else { "" };
+    format!("{action} {name}{suffix}")
+}
+pub fn remove_pack_failed() -> &'static str {
+    pick("无法删除品种包，请检查缓存文件和目录权限。", "Could not remove the coat pack. Check the cached file and folder permissions.")
+}
 pub fn pad() -> &'static str { pick("尾巴上的鼠标挂件", "Mouse charm") }
 pub fn sound() -> &'static str { pick("互动音效", "Sounds") }
 pub fn volume() -> &'static str { pick("音效音量", "Volume") }
@@ -68,7 +78,8 @@ pub fn update_auto() -> &'static str { pick("自动更新（下载并重启）",
 pub fn update_notify() -> &'static str { pick("更新推送", "Update notifications") }
 pub fn update_available(v: &str) -> String { format!("{} {v}", pick("发现新版本", "Update available")) }
 pub fn update_installed() -> &'static str { pick(concat!("已更新至 v", env!("CARGO_PKG_VERSION")), concat!("Updated to v", env!("CARGO_PKG_VERSION"))) }
-pub fn update_notes() -> String { format!("{} · {}", update_installed(), pick("查看更新记录", "Release notes")) }
+pub fn changelog() -> &'static str { pick("更新日志", "Release notes") }
+pub fn update_notes() -> String { format!("{} · {}", update_installed(), changelog()) }
 pub fn update_latest() -> &'static str { pick("已是最新版本", "Up to date") }
 pub fn update_failed() -> &'static str { pick("更新失败，点此重试", "Update failed — retry") }
 pub fn update_checking() -> &'static str { pick("正在检查更新…", "Checking for updates…") }
@@ -89,6 +100,8 @@ mod tests {
         assert_eq!(coat(10, crate::cat::COATS[10].name), "德文卷毛猫");
         assert_eq!(coat(11, crate::cat::COATS[11].name), "阿比西尼亚猫");
         assert_eq!(coat(12, crate::cat::COATS[12].name), "曼基康");
+        assert_eq!(remove_packs(), "删除品种包");
+        assert_eq!(remove_pack(12, "曼基康", true), "删除 曼基康，切回橘白虎斑");
         assert_eq!(update_new_menu("v1.1.0"), "发现新版本 v1.1.0 · 安装并重启");
         assert_eq!(update_notify(), "更新推送");
         set(2); assert_eq!(app(), "MeowFollow"); assert_eq!(size_name(4), "Huge"); assert_eq!(speed_name(0), "Slow");
@@ -96,6 +109,8 @@ mod tests {
         assert_eq!(coat(10, crate::cat::COATS[10].name), "Devon Rex");
         assert_eq!(coat(11, crate::cat::COATS[11].name), "Abyssinian");
         assert_eq!(coat(12, crate::cat::COATS[12].name), "Munchkin");
+        assert_eq!(remove_packs(), "Remove coat packs");
+        assert_eq!(remove_pack(12, "曼基康", false), "Remove Munchkin");
         assert_eq!(update_new_menu("v1.1.0"), "Update available v1.1.0 · Install and restart");
         assert_eq!(update_notify(), "Update notifications");
         set(1); assert_eq!(speed_name(0), "慢");

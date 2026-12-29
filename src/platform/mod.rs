@@ -50,8 +50,8 @@ pub enum Event {
     Hotkey(HotkeyId),
     /// 后台线程（更新检查）有结果；经 `post()` 投递，平台层在事件循环里排空后派发。
     Update,
-    /// 品种分包已处理，第二项表示是否有可离线复用的缓存。
-    Coat(u8, bool),
+    /// 品种分包已处理。None 为失败，Some(false) 仅本次可用，Some(true) 已缓存。
+    Coat(u8, Option<bool>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

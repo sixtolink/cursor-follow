@@ -15,10 +15,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 pub const RELEASE_URL: &str = "https://meowf.lwertp.com/#download";
-pub const NOTES_URL: &str = concat!(
-    "https://github.com/sixtolink/cursor-follow/releases/tag/v",
-    env!("CARGO_PKG_VERSION")
-);
+pub const NOTES_URL: &str = "https://meowf.lwertp.com/#changelog";
 const MANIFEST: &str = "https://meowf.lwertp.com/updates.txt";
 const DOWNLOADS: [&str; 2] = [
     "https://dl.lwertp.com/meowfollow",
@@ -425,6 +422,7 @@ mod tests {
             release.asset
         );
         assert_eq!(RELEASE_URL, "https://meowf.lwertp.com/#download");
+        assert_eq!(NOTES_URL, "https://meowf.lwertp.com/#changelog");
         for (responses, success) in [
             (vec![Some(valid.clone())], true),
             (vec![None, Some(valid.clone())], true),

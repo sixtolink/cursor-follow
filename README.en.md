@@ -10,6 +10,8 @@ Choose from thirteen cats in the tray’s **Coat** menu. The **Abyssinian** has 
 
 Starting with v0.11.0, the desktop app and web demo include only the **Orange tabby** by default. When you first choose another cat, MeowFollow downloads its coat pack from the website and checks its SHA-256 against the expected value. The desktop app saves verified packs in `MeowFollow-coats/v1/` beside the settings file for offline use. On macOS and Linux, reading a pack requires `/usr/bin/openssl`, even when offline. The web demo uses the browser cache.
 
+In the tray, choose **Coat → Remove coat packs** and select a downloaded cat to delete its local pack. Removing the current coat switches back to Orange tabby. Selecting the removed coat again downloads a fresh copy.
+
 ## Download & install
 
 Choose your platform on the [download page](https://meowf.lwertp.com/#download). The main links use the Hangzhou server. [GitHub Releases](https://github.com/sixtolink/cursor-follow/releases) hosts the same packages.
@@ -33,6 +35,8 @@ Choose your platform on the [download page](https://meowf.lwertp.com/#download).
 ## Updates and settings
 
 For v0.7.0 and earlier, quit MeowFollow and replace the program once in its original location. Keep `MeowFollow.ini` beside the Windows executable. macOS and Linux continue to use the same per-user configuration.
+
+Select **Release notes** in the tray to open the [changelog on the website](https://meowf.lwertp.com/#changelog) and browse current and previous versions.
 
 To hear about new releases and choose when to install them, turn on **Update notifications** and turn off **Auto-update and restart** in the tray. While the cat is visible, MeowFollow checks the signed website manifest hourly. Select **Update available vX.Y.Z · Install and restart** at the top of the menu to install that version.
 

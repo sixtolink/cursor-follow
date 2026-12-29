@@ -172,7 +172,8 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32, v
     let mut q = p.local(x, y, sx, height + 0.10 * depth - 0.03*view, flick.clamp(-0.4, 0.4));
     let fur = match coat.kind {
         3 | 6 | MAINE_COON | ABYSSINIAN => coat.stripe,
-        LI_HUA | GOLDEN_SHADED | DEVON_REX => coat.shade,
+        LI_HUA | DEVON_REX => coat.shade,
+        GOLDEN_SHADED => coat.toasted(0.74),
         4 if side < 0. => coat.stripe,
         4 => coat.shade,
         _ => coat.fur,
@@ -338,9 +339,7 @@ impl Head {
         let rim = mix(coat.fur, coat.ink, 0.085*amount);
         rounded(p.c, &shape, rim);
         if amount > 0. || coat.kind == GOLDEN_SHADED {
-            let tones: [u32; 48] = std::array::from_fn(|i| {
-                let t = i as f32 / 47.;
-                if coat.kind == GOLDEN_SHADED { return coat.toasted(t); }
+            let tone_color = coat.palette(|t| {
                 if t < 0.48 { mix(rim, coat.fur, t/0.48) }
                 else { mix(coat.fur, coat.light, (t-0.48)*amount) }
             });
@@ -361,12 +360,15 @@ impl Head {
                 let nz = 1.-u*u-v*v;
                 if coat.kind == GOLDEN_SHADED {
                     // 烤色从耳根包到太阳穴，仰脸时露出浅色脸颊，背过身时后脑更深。
-                    let toast = 0.34 - 0.62*v + 0.19*u*u + (0.20*self.view+back)*nz.max(0.).sqrt();
-                    return Some(tones[(toast.clamp(0.,1.)*47.) as usize]);
+                    let crown = nz.max(0.).sqrt();
+                    let glint = (1.-3.2*(u+0.38).powi(2)-16.*(v+0.61).powi(2)).max(0.);
+                    let toast = 0.35 - 0.50*v + 0.15*u*u + (0.17*self.view+0.72*back)*crown
+                        - 0.075*glint + 0.04*u;
+                    return Some(tone_color(toast));
                 }
                 if nz <= 0. { return None; }
                 let light = nz.sqrt()*(0.81 - 0.012*dx - 0.022*dy);
-                Some(tones[(light.clamp(0.,1.)*47.) as usize])
+                Some(tone_color(light))
             });
         }
         // 柔和顶光、下颌暗面。
@@ -378,6 +380,15 @@ impl Head {
             p.poly(shadow, [(-27.,18.), (-16.,21.), (0.,22.), (16.,21.), (27.,18.), (22.,21.), (17.,23.), (12.,24.5), (7.,25.5), (0.,26.), (-7.,25.5), (-12.,24.5), (-17.,23.), (-22.,21.)]);
         }
         match coat.kind {
+            GOLDEN_SHADED => {
+                // 浅色眼圈顺着眼眶向面颊展开，侧脸时被曲面自然遮住。
+                for side in [-1.,1.] {
+                    self.patch(p,side*0.40,mix(coat.light,coat.fur,0.33),&[(-9.7,-0.075,0.075),
+                        (-8.,-0.19,0.19),(-4.,-0.27,0.27),(3.,-0.29,0.29),(8.,-0.24,0.24)]);
+                    self.patch(p,side*0.40,mix(coat.bib,coat.light,0.44),&[(-8.,-0.04,0.04),
+                        (-5.,-0.19,0.19),(0.,-0.26,0.26),(6.,-0.29,0.29),(9.,-0.23,0.23),(12.,0.,0.)]);
+                }
+            }
             MUNCHKIN => {
                 self.blaze(p,coat.light,&[(-12.,0.),(-5.,0.68),(6.,1.2),(15.,1.3),(24.,1.1)]);
                 for j in [-1.0_f32,0.,1.] {
@@ -471,6 +482,8 @@ impl Head {
             _ => {}
         }
         match coat.kind {
+            GOLDEN_SHADED => self.blaze(p,coat.bib,&[(2.,0.),(5.,0.17),(7.,0.47),(10.,0.77),
+                (14.,0.92),(18.,1.),(21.,1.14),(24.,1.3),(26.,1.5)]),
             LI_HUA | ABYSSINIAN => self.blaze(p,coat.bib,&[(5.,0.04),(8.,0.36),(11.,0.56),(15.,0.67),(20.,0.60),(24.,0.55)]),
             MAINE_COON => self.blaze(p,coat.bib,&[(3.,0.06),(6.,0.33),(9.,0.52),(16.,0.59),
                 (21.,0.71),(24.,0.90),(26.,1.3)]),
@@ -581,6 +594,7 @@ pub fn draw(canvas: &mut Canvas, center: Pt, yaw: f32, tilt: f32, view: f32, ear
         let depth = (angle+x/34.).cos();
         if depth < -0.24 { continue; }
         let (height, slant) = match coat.kind {
+            GOLDEN_SHADED => (1.01,0.),
             DEVON_REX | MUNCHKIN => (1.08,0.), ABYSSINIAN => (0.83,-0.18*side), _ => (0.94,0.),
         };
         let mut q = surface.local(x,0.,1.05,height,slant);
