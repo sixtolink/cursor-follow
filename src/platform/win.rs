@@ -336,6 +336,7 @@ impl Desktop for WinDesktop {
         unsafe {
             let keep = self.nid.uFlags; self.nid.uFlags = NIF_INFO; self.nid.dwInfoFlags = NIIF_INFO;
             let (t, i) = (title.len().min(63), info.len().min(255));
+            self.nid.szInfoTitle.fill(0); self.nid.szInfo.fill(0);
             self.nid.szInfoTitle[..t].copy_from_slice(&title[..t]); self.nid.szInfo[..i].copy_from_slice(&info[..i]);
             Shell_NotifyIconW(NIM_MODIFY, &self.nid);
             self.nid.uFlags = keep; self.nid.dwInfoFlags = 0;

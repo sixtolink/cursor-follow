@@ -11,7 +11,9 @@ pub struct Coat {
 // 下标写入 ini，也作为网页选色编号。新增品种只追加。
 pub const LI_HUA: u8 = 7;
 pub const MAINE_COON: u8 = 8;
-pub const COATS: [Coat; 9] = [
+pub const GOLDEN_SHADED: u8 = 9;
+pub const DEVON_REX: u8 = 10;
+pub const COATS: [Coat; 11] = [
     Coat { name: "橘白虎斑", kind: 0,
         fur: 0xffb754, light: 0xffda76, shade: 0xed8840, stripe: 0xd9632d,
         bib: 0xfffbee, ink: 0x432734, iris: 0x278995, inner: 0xff9b9a },
@@ -39,9 +41,25 @@ pub const COATS: [Coat; 9] = [
     Coat { name: "缅因猫", kind: MAINE_COON,
         fur: 0x626777, light: 0xadb3bf, shade: 0x494b5e, stripe: 0x343447,
         bib: 0xfff2d8, ink: 0x242132, iris: 0xf6b438, inner: 0xef9b9d },
+    Coat { name: "金渐层", kind: GOLDEN_SHADED,
+        fur: 0xf6ab42, light: 0xffdb87, shade: 0xc76928, stripe: 0x793719,
+        bib: 0xfff1d1, ink: 0x4a271d, iris: 0x319369, inner: 0xf19d88 },
+    Coat { name: "德文卷毛猫", kind: DEVON_REX,
+        fur: 0xb5a3b8, light: 0xded0da, shade: 0x89768f, stripe: 0x695874,
+        bib: 0xfff1e8, ink: 0x372c43, iris: 0x58b4ad, inner: 0xf2a1ab },
 ];
 
 pub fn coat(id: i32) -> &'static Coat { COATS.get(id as usize).unwrap_or(&COATS[0]) }
+
+impl Coat {
+    // 金渐层像烤面包，奶油色底毛经蜂蜜金过渡到焦糖棕。头顶和脊背共用色阶。
+    pub(crate) fn toasted(&self, t: f32) -> u32 {
+        let ramp = [self.bib, self.light, self.fur, self.shade, self.stripe];
+        let x = 4.*t.clamp(0.,1.);
+        let i = (x as usize).min(3);
+        face::mix(ramp[i],ramp[i+1],x-i as f32)
+    }
+}
 
 type Point = (f32, f32);
 fn xy(p: Joint) -> Point { (p.x, p.y) }
@@ -65,11 +83,12 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let mut order = [0,1,2,3,4,5,6,7];
     let depth = |i: usize| s.tail[i].z + s.tail[i+1].z;
     order.sort_by(|&i,&j| depth(i).total_cmp(&depth(j)));
-    let width = match k.kind { 2 | 5 => 6., _ => 5.25 };
     let radius = |i: usize| match k.kind {
+        2 | 5 | GOLDEN_SHADED => 6.,
         6 => [4.8,6.3,8.7,10.,10.4,10.,9.5,8.4,6.1][i],
         MAINE_COON => [6.,8.,10.,11.,11.5,11.,10.,8.4,5.8][i],
-        _ => width,
+        DEVON_REX => 4.5 - 0.23*i as f32,
+        _ => 5.25,
     };
     for i in order {
         let (a,b) = (s.tail[i], s.tail[i+1]);
@@ -104,6 +123,8 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
                 MAINE_COON if along > 7.1 => k.light,
                 MAINE_COON if (dx*v-dy*u) > 0.38*r*length => k.fur,
                 MAINE_COON if along < 2.5 => k.stripe,
+                GOLDEN_SHADED => k.toasted(0.48 + 0.62*(along/8.).powi(3) - 0.12*v/r),
+                DEVON_REX if along > 6.8 => k.stripe,
                 0 | 4 | 5 if along > 7.25 => k.bib,
                 0 | 5 if (1.1..6.).contains(&along) && along % 2. > 1. => k.stripe,
                 6 if (3.1..7.7).contains(&along) && length > 1.
@@ -132,10 +153,11 @@ fn taper(c: &mut Canvas, a: Point, b: Point, r: f32, q: f32, color: u32) {
 }
 
 fn leg_width(k: &Coat) -> f32 {
-    match k.kind { 2 | 6 => 13., 3 => 10.5, MAINE_COON => 14., _ => 12. }
+    match k.kind { 2 | 6 => 13., 3 | DEVON_REX => 10.5, MAINE_COON => 14., _ => 12. }
 }
 
 fn leg_color(k: &Coat, far: f32) -> u32 {
+    if k.kind == GOLDEN_SHADED { return face::mix(k.light,k.fur,far); }
     let dark = if k.kind == 4 { face::mix(k.fur,k.ink,0.21) } else { k.shade };
     face::mix(k.fur, dark, far)
 }
@@ -225,6 +247,7 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
     let shade = if k.kind == 4 {face::mix(k.fur,k.ink,0.18)} else {k.shade};
     let tones: [u32; 48] = std::array::from_fn(|i| {
         let t = i as f32 / 47.;
+        if k.kind == GOLDEN_SHADED { return k.toasted(t); }
         if t < 0.62 { face::mix(shade,k.fur,t/0.62) }
         else { face::mix(k.fur,k.light,(t-0.62)*1.45) }
     });
@@ -248,9 +271,18 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
         let along = (dx*x + dy*y + (z*t + d)*z) / length;
         let up = cp*(sn*nx - cs*ny) + sp*nz;
         let light = 0.55 - 0.09*nx - 0.18*ny + 0.18*nz;
-        let fur = tones[(light.clamp(0.,1.)*47.) as usize];
+        // 背部着色跟随脊柱翻转，两侧和腹部留浅色。
+        let tone = if k.kind == GOLDEN_SHADED { 0.29 + 0.64*up + 0.04*nx } else { light };
+        let fur = tones[(tone.clamp(0.,1.)*47.) as usize];
         let bar = |center: f32, width: f32| (along - center - 6.*(1.-up)).abs() < width;
         Some(match k.kind {
+            DEVON_REX if up > 0. => {
+                // 沿脊柱排布短卷毛，一明一暗两道弧随躯干一起转动。
+                let wave = along + 2.5*(9.*up).cos();
+                let fold = (wave + 5.5).rem_euclid(11.) - 5.5;
+                let depth = (up*2.).min(1.) * (1.-fold.abs()/3.).max(0.);
+                face::mix(fur,if fold < 0. { k.light } else { k.stripe },0.65*depth)
+            }
             0 | 5 if up > 0.24 && (bar(-4., 3.7*up) || bar(7., 3.1*up)) => k.stripe,
             LI_HUA if up > 0.98 || (up > -0.12 &&
                 [-8.,1.,10.,19.].iter().any(|&v| bar(v, 1.1+1.9*up))) => k.stripe,
@@ -264,7 +296,9 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
 fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let chest = xy(s.chest);
     // 纵向走时让远侧爪藏在圆润的身形里，避免爪尖从腰侧露出一小截。
-    let width = match k.kind { 2 => 22., 3 => 18., 6 => 21.5, MAINE_COON => 22.5, _ => 20. }
+    let width = match k.kind {
+        2 | GOLDEN_SHADED => 22., 3 | DEVON_REX => 18., 6 => 21.5, MAINE_COON => 22.5, _ => 20.
+    }
         + (2.6*s.yaw.sin().powi(2) - 1.6)*s.view - 1.8*s.down;
     let (sn, cs) = s.roll.sin_cos();
     let offset = |p: Point, a: f32, b: f32| (p.0 + a*cs - b*sn, p.1 + a*sn + b*cs);
@@ -484,7 +518,7 @@ mod tests {
     #[test]
     fn new_coats_fit_in_the_smallest_canvas_during_motion() {
         let mut c = Canvas::new(64);
-        for kind in [LI_HUA, MAINE_COON] {
+        for kind in [LI_HUA, MAINE_COON, GOLDEN_SHADED, DEVON_REX] {
             for state in [0, 2, 8, 14, 17, 18, 20] {
                 for i in 0..12 {
                     let phase = i as f32 / 12.;

@@ -16,7 +16,7 @@ mod update;
 mod pointer;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use overlay::SPR;
 use platform::{Desktop, Event, Flow, Frame, Hotkey, MenuId, MenuItem};
@@ -34,8 +34,12 @@ const ID_SIZE0: MenuId = 10;
 const ID_SPEED0: MenuId = 20;
 const ID_VOL0: MenuId = 30;
 const ID_COAT0: MenuId = 40;
-const ID_RELEASES: MenuId = 60;
-const ID_LANG0: MenuId = 50;
+// 品种只在末尾追加，后面的菜单编号随品种数顺延。
+const ID_LANG0: MenuId = ID_COAT0 + cat::COATS.len() as MenuId;
+const ID_RELEASES: MenuId = ID_LANG0 + 3;
+const ID_UPDATE_NOTIFY: MenuId = ID_RELEASES + 1;
+const ID_UPDATE_NOTES: MenuId = ID_RELEASES + 2;
+const ID_INSTALL_FIRST: MenuId = ID_UPDATE_NOTES + 1;
 static COAT: AtomicI32 = AtomicI32::new(0);
 const SIZES: [i32; 5] = [64, 96, 128, 176, 224];
 const VOLUMES: [i32; 4] = [20, 40, 70, 100];
@@ -68,7 +72,39 @@ fn item(id: MenuId, label: impl Into<String>, checked: bool) -> MenuItem {
     MenuItem::Item { id, label: label.into(), checked, enabled: true }
 }
 
-fn menu_model() -> Vec<MenuItem> {
+struct UpdateMenu {
+    status: update::Status,
+    install_id: MenuId,
+    notified: std::collections::HashSet<String>,
+    updated: bool,
+}
+
+impl UpdateMenu {
+    fn new() -> Self {
+        Self { status: update::Status::Idle, install_id: ID_INSTALL_FIRST, notified: Default::default(), updated: false }
+    }
+
+    fn refresh(&mut self, status: update::Status, notify: bool) -> Option<String> {
+        // 菜单可能在后台检查时仍然打开。新版本换用新的命令号，旧菜单不能确认新版本。
+        // WM_COMMAND 只携带低 16 位。
+        let previous = std::mem::replace(&mut self.status, status);
+        let update::Status::Available(tag) = &self.status else { return None };
+        if previous != self.status {
+            self.install_id = if self.install_id == u16::MAX as MenuId { ID_INSTALL_FIRST } else { self.install_id+1 };
+        }
+        (notify && self.notified.insert(tag.clone())).then(|| tag.clone())
+    }
+
+    fn install(&self, id: MenuId) -> Option<update::Check> {
+        match &self.status {
+            update::Status::Available(tag) if id == self.install_id => Some(update::Check::Install(tag.clone())),
+            _ => None,
+        }
+    }
+}
+
+fn menu_model(updates: &UpdateMenu) -> Vec<MenuItem> {
+    let status = &updates.status;
     let pointer = SUPPORTS_POINTER_REPLACE.load(Relaxed);
     let mut v = vec![item(ID_TOGGLE, i18n::toggle(), VISIBLE.load(Relaxed))];
     if pointer { v.push(item(ID_POINTER, i18n::pointer(), REPLACE.load(Relaxed))); }
@@ -90,16 +126,26 @@ fn menu_model() -> Vec<MenuItem> {
     let lg = i18n::current();
     v.push(MenuItem::Sub { label: i18n::language().into(), items: vec![
         item(ID_LANG0, i18n::lang_auto(), lg == 0), item(ID_LANG0 + 1, "中文", lg == 1), item(ID_LANG0 + 2, "English", lg == 2)] });
-    let label = match update::status() {
-        update::Status::Latest => i18n::update_latest().into(),
-        update::Status::Failed => i18n::update_failed().into(),
-        update::Status::Checking => i18n::update_checking().into(),
-        update::Status::Available(tag) => i18n::update_new_menu(&tag),
-        update::Status::Downloading(tag) => i18n::update_progress(&tag),
-        update::Status::Manual => i18n::update_manual().into(),
-        _ => i18n::update_check().into(),
-    };
-    v.push(item(ID_UPDATE_CHECK, label, false));
+    let notify = update::NOTIFY.load(Relaxed);
+    match status {
+        update::Status::Available(tag) => v.insert(0, item(updates.install_id, i18n::update_new_menu(tag), false)),
+        update::Status::Downloading(tag) => v.insert(0, MenuItem::Item {
+            id: ID_UPDATE_CHECK, label: i18n::update_progress(tag), checked: false, enabled: false,
+        }),
+        _ if updates.updated && notify => v.insert(0, item(ID_UPDATE_NOTES, i18n::update_notes(), false)),
+        _ => {}
+    }
+    if !matches!(status, update::Status::Downloading(_)) {
+        let label = match status {
+            update::Status::Latest => i18n::update_latest(),
+            update::Status::Failed => i18n::update_failed(),
+            update::Status::Checking => i18n::update_checking(),
+            update::Status::Manual => i18n::update_manual(),
+            _ => i18n::update_check(),
+        };
+        v.push(item(ID_UPDATE_CHECK, label, false));
+    }
+    v.push(item(ID_UPDATE_NOTIFY, i18n::update_notify(), notify));
     v.push(item(ID_UPDATE_AUTO, i18n::update_auto(), update::AUTO.load(Relaxed)));
     v.push(item(ID_RELEASES, i18n::downloads(), false));
     v.push(MenuItem::Separator);
@@ -126,7 +172,10 @@ fn load_settings(d: &mut dyn Desktop) {
     // 默认不替代指针：不盖用户自己的指针方案（小林 2026-12-26 定）；非 Windows 平台一律当 false 读。
     REPLACE.store(d.get_setting("replace", 0) != 0 && SUPPORTS_POINTER_REPLACE.load(Relaxed), Relaxed);
     LANG.store(d.get_setting("lang", 0), Relaxed);
-    update::AUTO.store(d.get_setting("updatecheck", 1) != 0, Relaxed);
+    let auto = d.get_setting("updatecheck", 1) != 0;
+    update::AUTO.store(auto, Relaxed);
+    // 已明确关闭后台检查的旧配置不因升级而恢复联网。
+    update::NOTIFY.store(d.get_setting("updatenotify", auto as i32) != 0, Relaxed);
     COAT.store(cat::coat(d.get_setting("coat", 0)).kind as i32, Relaxed);
 }
 
@@ -214,12 +263,7 @@ fn handle_command(d: &mut dyn Desktop, audio: &mut sound::Audio, s: &mut Sync, i
             PREVIEW.store(on, Relaxed);
         }
         ID_PAD => { let v = !SHOW_PAD.load(Relaxed); SHOW_PAD.store(v, Relaxed); d.set_setting("mousepad", v as i32); }
-        ID_UPDATE_AUTO => {
-            let enabled = !update::AUTO.fetch_xor(true, Relaxed);
-            d.set_setting("updatecheck", enabled as i32);
-            if enabled { update::check(true); }
-        }
-        ID_UPDATE_CHECK => update::check(update::AUTO.load(Relaxed)),
+        ID_UPDATE_NOTES => platform::open_url(update::NOTES_URL),
         ID_RELEASES => platform::open_url(update::RELEASE_URL),
         ID_AUTOSTART => {
             let on = !AUTOSTART.load(Relaxed);
@@ -285,7 +329,8 @@ struct App {
     pad_id: u8,
     clock: Instant,
     handoff: Option<update::Handoff>,
-    last_update_check: Instant,
+    update_schedule: update::Schedule,
+    updates: UpdateMenu,
 }
 
 impl App {
@@ -299,24 +344,39 @@ impl App {
             rig: rig::Rig::default(), canvas: canvas::Canvas::new(layout.size), pendant: overlay::Pendant::default(),
             kind: COAT.load(Relaxed), last_paint: None, last_state: u8::MAX, last_yaw: 0., last_pad: None,
             was_visible: false, was_audible: false, key_down: None, wheel_end: 0, wheel_dir: 0, pad_since: 0, pad_id: 100,
-            handoff: None, clock: Instant::now(), last_update_check: Instant::now(),
+            handoff: None, clock: Instant::now(), updates: UpdateMenu::new(),
+            update_schedule: update::Schedule::starting(Instant::now() + Duration::from_secs(8)),
         }
     }
 
     fn size_px(&self) -> i32 { (SIZE_PX.load(Relaxed) as f32 * self.dpi).round() as i32 }
 
+    fn check_updates(&mut self, request: update::Check) {
+        self.update_schedule.record(Instant::now(), &request);
+        update::check(request);
+    }
+
+    fn refresh_menu(&mut self, d: &mut dyn Desktop) {
+        let notify = update::NOTIFY.load(Relaxed);
+        let alert = self.updates.refresh(update::status(), notify);
+        d.set_menu(menu_model(&self.updates));
+        if let Some(tag) = alert { d.notify(i18n::app(), &i18n::update_available(&tag)); }
+    }
+
     fn run(&mut self, d: &mut dyn Desktop, updated: bool, rollback: bool) {
+        self.updates.updated = updated;
+        self.refresh_menu(d);
         let warning = sync_state(d, &mut self.audio, &mut self.sync, false);
         if updated {
             if warning.is_some() { return; }
             update::acknowledge();
+            if update::NOTIFY.load(Relaxed) { d.notify(i18n::app(), i18n::update_installed()); }
         } else {
             warn(warning);
         }
         if rollback {
             d.notify(i18n::app(), i18n::update_reverted());
-        } else if update::AUTO.load(Relaxed) {
-            std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(8)); update::check(true); });
+            self.update_schedule = update::Schedule::starting(Instant::now() + Duration::from_secs(86400));
         }
         d.run(&mut |d: &mut dyn Desktop, ev: Event| self.on_event(d, ev));
     }
@@ -326,6 +386,24 @@ impl App {
             Event::Tick => return self.tick(d),
             Event::TrayClick | Event::Hotkey(1) => { let warning = toggle_visible(d, &mut self.audio, &mut self.sync); warn(warning); }
             Event::TrayMenu => d.popup_menu(), // 菜单关闭后选中项以 Menu(id) 回来
+            Event::Menu(ID_UPDATE_NOTIFY) => {
+                let enabled = !update::NOTIFY.fetch_xor(true, Relaxed);
+                d.set_setting("updatenotify", enabled as i32);
+                if enabled { self.check_updates(update::Check::Notify); }
+                else { d.set_tray_tooltip(i18n::app()); }
+            }
+            Event::Menu(ID_UPDATE_AUTO) => {
+                let enabled = !update::AUTO.fetch_xor(true, Relaxed);
+                d.set_setting("updatenotify", update::NOTIFY.load(Relaxed) as i32);
+                d.set_setting("updatecheck", enabled as i32);
+                if enabled { self.check_updates(update::Check::Automatic); }
+            }
+            Event::Menu(ID_UPDATE_CHECK) => {
+                self.check_updates(if update::AUTO.load(Relaxed) { update::Check::Automatic } else { update::Check::Manual });
+            }
+            Event::Menu(id) if id >= ID_INSTALL_FIRST => {
+                if let Some(request) = self.updates.install(id) { self.check_updates(request); }
+            }
             Event::Menu(id) => {
                 handle_command(d, &mut self.audio, &mut self.sync, id);
                 let selected = COAT.load(Relaxed);
@@ -344,10 +422,13 @@ impl App {
                     self.handoff = Some(next);
                     return Flow::Exit;
                 }
+                if update::status() == update::Status::Latest && !self.updates.notified.is_empty() {
+                    d.set_tray_tooltip(i18n::app());
+                }
             }
         }
         if EXITING.load(Relaxed) { return Flow::Exit; }
-        d.set_menu(menu_model());
+        self.refresh_menu(d);
         Flow::Continue
     }
 
@@ -372,9 +453,9 @@ impl App {
             self.pad_since = 0;
             self.pad_id = 100;
         }
-        if update::AUTO.load(Relaxed) && self.last_update_check.elapsed().as_secs() > 86400 {
-            self.last_update_check = Instant::now();
-            update::check(true);
+        // 复用可见时的动画节拍，隐藏时不为更新单独唤醒进程。
+        if let Some(request) = self.update_schedule.due(Instant::now(), update::AUTO.load(Relaxed), update::NOTIFY.load(Relaxed)) {
+            self.check_updates(request);
         }
         let audible = SOUND.load(Relaxed);
         if !audible && self.was_audible { self.audio.stop(); }
@@ -451,7 +532,7 @@ impl App {
             warn(warning);
             self.was_visible = true;
             // tick 里的 sync 可能把 VISIBLE / REPLACE 翻掉（钩子起不来、指针切换失败）：菜单快照要跟上，否则下次右键还是旧的勾。
-            if (VISIBLE.load(Relaxed), REPLACE.load(Relaxed)) != stamp { d.set_menu(menu_model()); }
+            if (VISIBLE.load(Relaxed), REPLACE.load(Relaxed)) != stamp { self.refresh_menu(d); }
         }
         Flow::Continue
     }
@@ -488,7 +569,6 @@ fn main() {
     // 托盘头像和提示已经随 NIM_ADD 加齐，只有 ini 里的花色 / 语言与默认不同时才改一次。
     if COAT.load(Relaxed) != 0 { desktop.set_tray_icon(&tray_frame(), SPR as u32, SPR as u32); }
     if i18n::app() != tip_before { desktop.set_tray_tooltip(i18n::app()); }
-    desktop.set_menu(menu_model());
     register_hotkeys(&mut *desktop);
     let mut app = App::new(&*desktop);
     app.run(&mut *desktop, updated, rollback);
@@ -654,20 +734,42 @@ mod tests {
             out
         }
         SUPPORTS_POINTER_REPLACE.store(false, Relaxed);
-        let all = ids(&menu_model());
+        let all = ids(&menu_model(&UpdateMenu::new()));
         assert!(!all.contains(&ID_POINTER) && !all.contains(&ID_RESTORE));
         assert!(all.contains(&ID_TOGGLE) && all.contains(&ID_UPDATE_CHECK) && all.contains(&ID_QUIT));
-        assert!(all.contains(&ID_UPDATE_AUTO) && all.contains(&ID_RELEASES));
+        assert!(all.contains(&ID_UPDATE_AUTO) && all.contains(&ID_UPDATE_NOTIFY) && all.contains(&ID_RELEASES));
         SUPPORTS_POINTER_REPLACE.store(true, Relaxed);
-        let all = ids(&menu_model());
+        let all = ids(&menu_model(&UpdateMenu::new()));
         assert!(all.contains(&ID_POINTER) && all.contains(&ID_RESTORE));
         // 顺序与原 show_menu 一致：显隐、替代、品种、挂件、音效、音量、分隔、大小、速度、语言、更新、自启、恢复、分隔、退出。
         assert_eq!(all[..3], [ID_TOGGLE, ID_POINTER, ID_COAT0]);
-        for i in 0..cat::COATS.len() {
-            let id = ID_COAT0 + i as MenuId;
-            assert!(id < ID_LANG0);
-            assert_eq!(all.iter().filter(|&&n| n == id).count(), 1);
-        }
+        assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
+        for i in 0..cat::COATS.len() { assert!(all.contains(&(ID_COAT0 + i as MenuId))); }
         assert_eq!(all[all.len() - 3..], [ID_AUTOSTART, ID_RESTORE, ID_QUIT]);
+        let mut updates = UpdateMenu::new();
+        updates.updated = true;
+        assert_eq!(ids(&menu_model(&updates))[0], ID_UPDATE_NOTES);
+        updates.refresh(update::Status::Available("v999.1.0".into()), false);
+        let menu = menu_model(&updates);
+        assert!(matches!(&menu[0], MenuItem::Item { id, label, enabled: true, .. } if *id == updates.install_id && label.contains("v999.1.0")));
+        assert!(ids(&menu).contains(&ID_UPDATE_CHECK));
+        assert!(!all.contains(&updates.install_id));
+    }
+
+    #[test]
+    fn stale_menu_cannot_confirm_a_new_release_and_repeat_polls_are_quiet() {
+        let mut menu = UpdateMenu::new();
+        let offer = update::Status::Available("v999.1.0".into());
+        assert_eq!(menu.refresh(offer.clone(), false), None);
+        assert_eq!(menu.refresh(offer.clone(), true).as_deref(), Some("v999.1.0"));
+        let id = menu.install_id;
+        assert_eq!(menu.install(id), Some(update::Check::Install("v999.1.0".into())));
+        menu.refresh(update::Status::Checking, true);
+        assert_eq!(menu.install(id), None);
+        assert_eq!(menu.refresh(offer, true), None);
+        assert_eq!(menu.refresh(update::Status::Available("v999.2.0".into()), true).as_deref(), Some("v999.2.0"));
+        assert_eq!(menu.install(id), None);
+        assert_eq!(menu.install(menu.install_id), Some(update::Check::Install("v999.2.0".into())));
+        assert_eq!(menu.refresh(update::Status::Available("v999.1.0".into()), true), None);
     }
 }

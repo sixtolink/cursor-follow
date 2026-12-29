@@ -28,6 +28,7 @@ pub fn breeds() -> &'static str { pick("猫咪品种", "Coat") }
 const COAT_EN: [&str; crate::cat::COATS.len()] = [
     "Orange tabby", "Black", "British Shorthair", "Siamese", "Calico",
     "Silver shaded", "Ragdoll", "Chinese Li Hua", "Maine Coon",
+    "Golden shaded", "Devon Rex",
 ];
 pub fn coat(i: usize, zh: &'static str) -> &'static str { if RESOLVED.load(Relaxed) == 1 { zh } else { COAT_EN.get(i).copied().unwrap_or("Cat") } }
 pub fn pad() -> &'static str { pick("尾巴上的鼠标挂件", "Mouse charm") }
@@ -52,12 +53,16 @@ pub fn cli_help() -> &'static str { pick("喵随 MeowFollow · 右键托盘选�
 
 pub fn update_check() -> &'static str { pick("检查更新", "Check for updates") }
 pub fn update_auto() -> &'static str { pick("自动更新（下载并重启）", "Auto-update and restart") }
+pub fn update_notify() -> &'static str { pick("更新推送", "Update notifications") }
+pub fn update_available(v: &str) -> String { format!("{} {v}", pick("发现新版本", "Update available")) }
+pub fn update_installed() -> &'static str { pick(concat!("已更新至 v", env!("CARGO_PKG_VERSION")), concat!("Updated to v", env!("CARGO_PKG_VERSION"))) }
+pub fn update_notes() -> String { format!("{} · {}", update_installed(), pick("查看更新记录", "Release notes")) }
 pub fn update_latest() -> &'static str { pick("已是最新版本", "Up to date") }
 pub fn update_failed() -> &'static str { pick("更新失败，点此重试", "Update failed — retry") }
 pub fn update_checking() -> &'static str { pick("正在检查更新…", "Checking for updates…") }
 pub fn update_manual() -> &'static str { pick("无法安装，点此重试", "Cannot install — retry") }
 pub fn update_reverted() -> &'static str { pick("新版未能启动，已恢复原版本。", "The update could not start. The previous version was restored.") }
-pub fn update_new_menu(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("安装 {v} 并重启") } else { format!("Install {v} and restart") } }
+pub fn update_new_menu(v: &str) -> String { format!("{} · {}", update_available(v), pick("安装并重启", "Install and restart")) }
 pub fn update_progress(v: &str) -> String { if RESOLVED.load(Relaxed) == 1 { format!("正在下载并验证 {v}…") } else { format!("Downloading and verifying {v}…") } }
 pub fn downloads() -> &'static str { pick(concat!("官网下载页 · 当前 v", env!("CARGO_PKG_VERSION")), concat!("Official downloads · Current v", env!("CARGO_PKG_VERSION"))) }
 
@@ -68,7 +73,15 @@ mod tests {
     #[test]
     fn switches_both_ways() {
         init(1, false); assert_eq!(app(), "喵随"); assert_eq!(size_name(4), "特大");
+        assert_eq!(coat(9, crate::cat::COATS[9].name), "金渐层");
+        assert_eq!(coat(10, crate::cat::COATS[10].name), "德文卷毛猫");
+        assert_eq!(update_new_menu("v1.1.0"), "发现新版本 v1.1.0 · 安装并重启");
+        assert_eq!(update_notify(), "更新推送");
         set(2); assert_eq!(app(), "MeowFollow"); assert_eq!(size_name(4), "Huge"); assert_eq!(speed_name(0), "Slow");
+        assert_eq!(coat(9, crate::cat::COATS[9].name), "Golden shaded");
+        assert_eq!(coat(10, crate::cat::COATS[10].name), "Devon Rex");
+        assert_eq!(update_new_menu("v1.1.0"), "Update available v1.1.0 · Install and restart");
+        assert_eq!(update_notify(), "Update notifications");
         set(1); assert_eq!(speed_name(0), "慢");
         init(0, true); assert_eq!(app(), "喵随");
         init(0, false); assert_eq!(app(), "MeowFollow");

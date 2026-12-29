@@ -290,15 +290,19 @@ mod tests {
     #[test]
     fn inputs_clamp_and_coat_tables_match_the_desktop() {
         let mut core = MeowCore::new(-5, 99);
-        let names = ["橘白虎斑","玄猫","英短蓝猫","暹罗","三花","银渐层","布偶","狸花猫","缅因猫"];
+        let names = ["橘白虎斑","玄猫","英短蓝猫","暹罗","三花","银渐层","布偶","狸花猫","缅因猫","金渐层","德文卷毛猫"];
         assert_eq!(core.coat_count() as usize, names.len());
         for (i, name) in names.iter().enumerate() {
             assert_eq!(core.coat_name(i as i32), *name);
             core.set_coat(i as i32);
             assert_eq!(core.kind, i as i32);
+            // 同一画板换猫，下一帧就应使用对应毛色的描边。
+            let frame = core.tick(i as f64 * 16., 128, 128, 256, 256, 0, 0, 0, 0, 0);
+            let ink = cat::COATS[i].ink.to_be_bytes();
+            assert!(frame.chunks_exact(4).any(|p| p[3] > 0 && p[..3] == ink[1..]), "{name}");
         }
         core.set_coat(99);
-        assert_eq!(core.kind, 8);
+        assert_eq!(core.kind, names.len() as i32 - 1);
         core.set_coat(-1);
         assert_eq!(core.kind, 0);
         assert_eq!(core.coat_name(42), cat::COATS[0].name);

@@ -131,7 +131,7 @@ pub trait Desktop {
     /// 开机自启开关。false = 平台做不到（mac：不在 .app 包里；Linux：autostart 目录不可写）。
     /// ini 里的 autostart 键由调用方按返回值写。
     fn set_autostart(&mut self, on: bool) -> bool;
-    /// 设置读写，整数，节名 cat，键名与现状一致（size/speed/mousepad/autostart/sound/volume/replace/coat/lang/updatecheck）。
+    /// 设置读写，整数，节名 cat（size/speed/mousepad/autostart/sound/volume/replace/coat/lang/updatecheck/updatenotify）。
     fn get_setting(&self, key: &str, default: i32) -> i32;
     fn set_setting(&mut self, key: &str, value: i32);
     /// 系统显示语言是否中文（i18n「跟随系统」）。Windows：GetUserDefaultUILanguage；mac：NSLocale.preferredLanguages；Linux：LC_ALL / LANG。

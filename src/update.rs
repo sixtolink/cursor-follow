@@ -11,8 +11,13 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
+use std::time::{Duration, Instant};
 
 pub const RELEASE_URL: &str = "https://meowf.lwertp.com/#download";
+pub const NOTES_URL: &str = concat!(
+    "https://github.com/sixtolink/cursor-follow/releases/tag/v",
+    env!("CARGO_PKG_VERSION")
+);
 const MANIFEST: &str = "https://meowf.lwertp.com/updates.txt";
 const DOWNLOADS: [&str; 2] = [
     "https://dl.lwertp.com/meowfollow",
@@ -20,6 +25,58 @@ const DOWNLOADS: [&str; 2] = [
 ];
 const MAX_PACKAGE: usize = 32 * 1024 * 1024;
 pub static AUTO: AtomicBool = AtomicBool::new(true);
+pub static NOTIFY: AtomicBool = AtomicBool::new(true);
+
+#[derive(Debug, PartialEq)]
+pub enum Check {
+    Automatic,
+    Notify,
+    Manual,
+    Install(String),
+}
+
+// Both modes share one manifest fetch when due at the same time. Notification
+// polls never advance the automatic installation deadline.
+pub struct Schedule {
+    auto_at: Instant,
+    notify_at: Instant,
+}
+
+impl Schedule {
+    pub fn starting(at: Instant) -> Self {
+        Self {
+            auto_at: at,
+            notify_at: at,
+        }
+    }
+
+    pub fn record(&mut self, now: Instant, request: &Check) {
+        if *request == Check::Automatic {
+            self.auto_at = now + Duration::from_secs(86400);
+        }
+        self.notify_at = now + Duration::from_secs(3600);
+    }
+
+    pub fn due(&self, now: Instant, auto: bool, notify: bool) -> Option<Check> {
+        if auto && now >= self.auto_at {
+            Some(Check::Automatic)
+        } else if notify && now >= self.notify_at {
+            Some(Check::Notify)
+        } else {
+            None
+        }
+    }
+}
+
+impl Check {
+    fn enabled(&self) -> bool {
+        match self {
+            Self::Automatic => AUTO.load(Ordering::Relaxed),
+            Self::Notify => NOTIFY.load(Ordering::Relaxed),
+            Self::Manual | Self::Install(_) => true,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -150,48 +207,51 @@ fn parse_manifest(raw: &[u8]) -> Option<Release> {
     selected
 }
 
-pub fn check(automatic: bool) {
+pub fn check(request: Check) {
     let mut state = STATE.lock().unwrap();
     if matches!(
         state.status,
         Status::Checking | Status::Downloading(_) | Status::Closed
-    ) || (automatic && !AUTO.load(Ordering::Relaxed))
+    ) || !request.enabled()
     {
         return;
     }
-    // With automatic updates disabled the first click checks, the next installs
-    // only the version that was displayed. Recheck the signature on each click.
-    let requested = match &state.status {
-        Status::Available(tag) if !automatic => Some(tag.clone()),
-        _ => None,
-    };
-    state.automatic = automatic;
-    state.status = Status::Checking;
+    // Only the install command carries the tag shown in the menu. A timed
+    // check can never stand in for the user's second click.
+    state.automatic = request == Check::Automatic;
+    let previous = std::mem::replace(&mut state.status, Status::Checking);
     drop(state);
     platform::post(Event::Update);
     std::thread::spawn(move || {
-        let result = fetch(automatic, requested.as_deref()).unwrap_or((Status::Failed, None));
+        let result = fetch(&request);
         let mut state = STATE.lock().unwrap();
         if state.status == Status::Closed {
             return;
         }
-        if automatic && !AUTO.load(Ordering::Relaxed) {
-            state.status = Status::Idle;
-        } else {
+        if !request.enabled() {
+            state.status = previous;
+        } else if let Some(result) = result {
             (state.status, state.ready) = result;
+        } else if request == Check::Notify {
+            // A transient network error must not erase a verified offer.
+            state.status = previous;
+        } else {
+            state.status = Status::Failed;
         }
         drop(state);
         platform::post(Event::Update);
     });
 }
 
-fn decision(release: &Release, automatic: bool, requested: Option<&str>) -> Status {
+fn decision(release: &Release, request: &Check) -> Status {
     if version(env!("CARGO_PKG_VERSION")).is_none_or(|current| release.version <= current) {
         Status::Latest
-    } else if !automatic && requested != Some(release.tag.as_str()) {
-        Status::Available(release.tag.clone())
-    } else {
+    } else if *request == Check::Automatic
+        || matches!(request, Check::Install(tag) if *tag == release.tag)
+    {
         Status::Downloading(release.tag.clone())
+    } else {
+        Status::Available(release.tag.clone())
     }
 }
 
@@ -210,13 +270,13 @@ fn download_package(
     None
 }
 
-fn fetch(automatic: bool, requested: Option<&str>) -> Option<(Status, Option<install::Prepared>)> {
+fn fetch(request: &Check) -> Option<(Status, Option<install::Prepared>)> {
     let release = parse_manifest(&platform::http_get(MANIFEST, 4096)?)?;
-    let progress = decision(&release, automatic, requested);
+    let progress = decision(&release, request);
     if !matches!(progress, Status::Downloading(_)) {
         return Some((progress, None));
     }
-    if automatic && !AUTO.load(Ordering::Relaxed) {
+    if !request.enabled() {
         return None;
     }
     if !cfg!(any(
@@ -234,14 +294,12 @@ fn fetch(automatic: bool, requested: Option<&str>) -> Option<(Status, Option<ins
     }
     platform::post(Event::Update);
     let bytes = download_package(&release, |url, limit| {
-        if (automatic && !AUTO.load(Ordering::Relaxed))
-            || STATE.lock().unwrap().status == Status::Closed
-        {
+        if !request.enabled() || STATE.lock().unwrap().status == Status::Closed {
             return None;
         }
         platform::http_get(url, limit)
     })?;
-    if automatic && !AUTO.load(Ordering::Relaxed) {
+    if !request.enabled() {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
@@ -298,6 +356,27 @@ mod tests {
     }
 
     #[test]
+    fn notification_polls_never_accelerate_auto_installation() {
+        let start = Instant::now();
+        let mut schedule = Schedule::starting(start);
+        assert_eq!(schedule.due(start, false, false), None);
+        assert_eq!(schedule.due(start, false, true), Some(Check::Notify));
+        assert_eq!(schedule.due(start, true, false), Some(Check::Automatic));
+        assert_eq!(schedule.due(start, true, true), Some(Check::Automatic));
+        schedule.record(start, &Check::Automatic);
+        assert_eq!(schedule.due(start, true, true), None);
+        for hour in 1..24 {
+            let now = start + Duration::from_secs(hour * 3600);
+            assert_eq!(schedule.due(now, true, false), None);
+            assert_eq!(schedule.due(now, true, true), Some(Check::Notify));
+            schedule.record(now, &Check::Notify);
+            assert_eq!(schedule.due(now, true, true), None);
+        }
+        let tomorrow = start + Duration::from_secs(86400);
+        assert_eq!(schedule.due(tomorrow, true, true), Some(Check::Automatic));
+    }
+
+    #[test]
     fn manual_install_requires_confirmation_of_the_same_version() {
         let mut r = Release {
             tag: "v999.1.0".into(),
@@ -305,20 +384,31 @@ mod tests {
             asset: String::new(),
             digest: [0; 32],
         };
-        assert_eq!(decision(&r, false, None), Status::Available(r.tag.clone()));
         assert_eq!(
-            decision(&r, false, Some("v999.0.0")),
+            decision(&r, &Check::Manual),
             Status::Available(r.tag.clone())
         );
         assert_eq!(
-            decision(&r, false, Some(&r.tag)),
+            decision(&r, &Check::Notify),
+            Status::Available(r.tag.clone())
+        );
+        assert_eq!(
+            decision(&r, &Check::Install("v999.0.0".into())),
+            Status::Available(r.tag.clone())
+        );
+        assert_eq!(
+            decision(&r, &Check::Install(r.tag.clone())),
             Status::Downloading(r.tag.clone())
         );
-        assert_eq!(decision(&r, true, None), Status::Downloading(r.tag.clone()));
+        assert_eq!(
+            decision(&r, &Check::Automatic),
+            Status::Downloading(r.tag.clone())
+        );
         for version in [[0; 3], version(env!("CARGO_PKG_VERSION")).unwrap()] {
             r.version = version;
-            assert_eq!(decision(&r, true, None), Status::Latest);
-            assert_eq!(decision(&r, false, Some(&r.tag)), Status::Latest);
+            assert_eq!(decision(&r, &Check::Automatic), Status::Latest);
+            assert_eq!(decision(&r, &Check::Notify), Status::Latest);
+            assert_eq!(decision(&r, &Check::Install(r.tag.clone())), Status::Latest);
         }
     }
 

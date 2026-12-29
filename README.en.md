@@ -6,7 +6,7 @@ A desktop cat that chases your mouse pointer, with a tiny mouse charm dangling f
 
 **Homepage (live demo · downloads): [meowf.lwertp.com](https://meowf.lwertp.com/)**
 
-Choose from nine cats in the tray’s **Coat** menu, including the Chinese Li Hua and Maine Coon. [Preview all nine coats](sprites/preview.png).
+Choose from eleven cats in the tray’s **Coat** menu. **Golden shaded** has green eyes and a coat that fades from toasted caramel to cream. **Devon Rex** has large ears and a wavy lilac coat. [Preview all eleven cats](sprites/preview.png).
 
 ## Download & install
 
@@ -32,11 +32,13 @@ Choose your platform on the [download page](https://meowf.lwertp.com/#download).
 
 For v0.7.0 and earlier, quit MeowFollow and replace the program once in its original location. Keep `MeowFollow.ini` beside the Windows executable. macOS and Linux continue to use the same per-user configuration.
 
-Starting with v0.8.0, MeowFollow checks for stable releases in the background, verifies the website manifest signature and archive checksum, then restarts in place with your settings and visibility intact.
+To hear about new releases and choose when to install them, turn on **Update notifications** and turn off **Auto-update and restart** in the tray. While the cat is visible, MeowFollow checks the signed website manifest hourly. Select **Update available vX.Y.Z · Install and restart** at the top of the menu to install that version.
+
+Automatic updates run on a separate 24-hour schedule. With this option on, **Check for updates** also installs any new release automatically. Both options default to on for new users. If you disabled checks in an older version, both stay off and you can still check manually.
 
 Starting with v0.8.2, right-click the tray icon and choose **Official downloads** to open the [download section on our website](https://meowf.lwertp.com/#download). Automatic updates try Hangzhou first and fall back to the same release on GitHub. Versions 0.8.0 and 0.8.1 download updates from GitHub only. If GitHub is unreachable, download the update from our website.
 
-Automatic updates default to on and respect your previous update preference. Turn off **Auto-update and restart** in the tray for manual confirmation. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar).
+MeowFollow verifies the manifest signature and archive checksum before installing. It preserves your settings and visibility across restarts. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar).
 
 ## Building
 
