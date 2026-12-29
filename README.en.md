@@ -6,7 +6,9 @@ A desktop cat that chases your mouse pointer, with a tiny mouse charm dangling f
 
 **Homepage (live demo · downloads): [meowf.lwertp.com](https://meowf.lwertp.com/)**
 
-Choose from eleven cats in the tray’s **Coat** menu. **Golden shaded** has green eyes and a coat that fades from toasted caramel to cream. **Devon Rex** has large ears and a wavy lilac coat. [Preview all eleven cats](sprites/preview.png).
+Choose from thirteen cats in the tray’s **Coat** menu. The **Abyssinian** has a slender build, large ears and a finely ticked reddish-brown coat with a dark stripe down the back and a dark tail tip. The **Munchkin** has short legs, big round eyes and faint forehead markings on a pale silvery cream coat. A gold-trimmed lucky charm hangs from its red scarf. [Preview all thirteen cats](sprites/preview.png).
+
+Starting with v0.11.0, the desktop app and web demo include only the **Orange tabby** by default. When you first choose another cat, MeowFollow downloads its coat pack from the website and checks its SHA-256 against the expected value. The desktop app saves verified packs in `MeowFollow-coats/v1/` beside the settings file for offline use. On macOS and Linux, reading a pack requires `/usr/bin/openssl`, even when offline. The web demo uses the browser cache.
 
 ## Download & install
 
@@ -34,7 +36,7 @@ For v0.7.0 and earlier, quit MeowFollow and replace the program once in its orig
 
 To hear about new releases and choose when to install them, turn on **Update notifications** and turn off **Auto-update and restart** in the tray. While the cat is visible, MeowFollow checks the signed website manifest hourly. Select **Update available vX.Y.Z · Install and restart** at the top of the menu to install that version.
 
-Automatic updates run on a separate 24-hour schedule. With this option on, **Check for updates** also installs any new release automatically. Both options default to on for new users. If you disabled checks in an older version, both stay off and you can still check manually.
+Automatic updates run on a separate 24-hour schedule. With this option on, **Check for updates** also installs any new release automatically. Both options default to on for new users. Upgrades keep your existing preferences. Turning both off stops background version checks. You can still check manually, and MeowFollow still fetches missing packs when you select a cat or restore your saved choice at startup.
 
 Starting with v0.8.2, right-click the tray icon and choose **Official downloads** to open the [download section on our website](https://meowf.lwertp.com/#download). Automatic updates try Hangzhou first and fall back to the same release on GitHub. Versions 0.8.0 and 0.8.1 download updates from GitHub only. If GitHub is unreachable, download the update from our website.
 

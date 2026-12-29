@@ -4,6 +4,7 @@
 mod behavior;
 mod canvas;
 mod cat;
+mod coat_packs;
 mod face;
 mod follow;
 mod i18n;
@@ -103,14 +104,14 @@ impl UpdateMenu {
     }
 }
 
-fn menu_model(updates: &UpdateMenu) -> Vec<MenuItem> {
+fn menu_model(updates: &UpdateMenu, packs: &coat_packs::Packs) -> Vec<MenuItem> {
     let status = &updates.status;
     let pointer = SUPPORTS_POINTER_REPLACE.load(Relaxed);
     let mut v = vec![item(ID_TOGGLE, i18n::toggle(), VISIBLE.load(Relaxed))];
     if pointer { v.push(item(ID_POINTER, i18n::pointer(), REPLACE.load(Relaxed))); }
     let coat = COAT.load(Relaxed);
     v.push(MenuItem::Sub { label: i18n::breeds().into(), items: cat::COATS.iter().enumerate()
-        .map(|(i, k)| item(ID_COAT0 + i as MenuId, i18n::coat(i, k.name), coat == i as i32)).collect() });
+        .map(|(i, k)| item(ID_COAT0 + i as MenuId, i18n::coat_label(i, k.name, packs.state(i)), coat == i as i32)).collect() });
     v.push(item(ID_PAD, i18n::pad(), SHOW_PAD.load(Relaxed)));
     v.push(item(ID_SOUND, i18n::sound(), SOUND.load(Relaxed)));
     let volume = VOLUME.load(Relaxed);
@@ -191,6 +192,11 @@ fn tray_frame() -> Vec<u8> {
     let coat = cat::coat(COAT.load(Relaxed));
     let mut c = canvas::Canvas::new(SPR);
     c.clear();
+    if coat.kind == cat::MUNCHKIN {
+        c.line(&[(30.,71.),(49.,76.),(65.,71.)],12.,0xb31734);
+        c.line(&[(55.,74.),(57.,81.)],7.,0xffcd62);
+        c.line(&[(55.,74.),(57.,81.)],4.,0xc62232);
+    }
     face::draw(&mut c, (48.,49.), -1.4, 0., 0., [0.,0.], 0., 0., 0, coat);
     c.finish(coat.ink).to_vec()
 }
@@ -285,11 +291,6 @@ fn handle_command(d: &mut dyn Desktop, audio: &mut sound::Audio, s: &mut Sync, i
             d.set_setting("size", size);
         }
         _ if (ID_LANG0..ID_LANG0 + 3).contains(&id) => { let l = (id - ID_LANG0) as i32; i18n::set(l); d.set_setting("lang", l); }
-        _ if (ID_COAT0..ID_COAT0 + cat::COATS.len() as MenuId).contains(&id) => {
-            let kind = (id - ID_COAT0) as i32;
-            COAT.store(kind, Relaxed);
-            d.set_setting("coat", kind);
-        }
         _ if (ID_VOL0..ID_VOL0 + VOLUMES.len() as MenuId).contains(&id) => {
             let volume = VOLUMES[(id - ID_VOL0) as usize];
             VOLUME.store(volume, Relaxed);
@@ -331,6 +332,7 @@ struct App {
     handoff: Option<update::Handoff>,
     update_schedule: update::Schedule,
     updates: UpdateMenu,
+    packs: coat_packs::Packs,
 }
 
 impl App {
@@ -344,7 +346,7 @@ impl App {
             rig: rig::Rig::default(), canvas: canvas::Canvas::new(layout.size), pendant: overlay::Pendant::default(),
             kind: COAT.load(Relaxed), last_paint: None, last_state: u8::MAX, last_yaw: 0., last_pad: None,
             was_visible: false, was_audible: false, key_down: None, wheel_end: 0, wheel_dir: 0, pad_since: 0, pad_id: 100,
-            handoff: None, clock: Instant::now(), updates: UpdateMenu::new(),
+            handoff: None, clock: Instant::now(), updates: UpdateMenu::new(), packs: coat_packs::Packs::new(),
             update_schedule: update::Schedule::starting(Instant::now() + Duration::from_secs(8)),
         }
     }
@@ -359,12 +361,27 @@ impl App {
     fn refresh_menu(&mut self, d: &mut dyn Desktop) {
         let notify = update::NOTIFY.load(Relaxed);
         let alert = self.updates.refresh(update::status(), notify);
-        d.set_menu(menu_model(&self.updates));
+        d.set_menu(menu_model(&self.updates, &self.packs));
         if let Some(tag) = alert { d.notify(i18n::app(), &i18n::update_available(&tag)); }
+    }
+
+    fn switch_coat(&mut self, d: &mut dyn Desktop, id: u8) {
+        let kind = i32::from(id);
+        if d.get_setting("coat", 0) != kind { d.set_setting("coat", kind); }
+        if self.kind == kind { return; }
+        self.kind = kind;
+        COAT.store(kind, Relaxed);
+        d.set_tray_icon(&tray_frame(), SPR as u32, SPR as u32);
+        self.last_paint = None;
     }
 
     fn run(&mut self, d: &mut dyn Desktop, updated: bool, rollback: bool) {
         self.updates.updated = updated;
+        // 启动时先显示默认猫；仅恢复上次选择，断网时保留原设置。
+        let saved = d.get_setting("coat", 0);
+        if saved != self.kind && (1..cat::COATS.len() as i32).contains(&saved) {
+            if let Some(id) = self.packs.select(saved as u8) { self.switch_coat(d, id); }
+        }
         self.refresh_menu(d);
         let warning = sync_state(d, &mut self.audio, &mut self.sync, false);
         if updated {
@@ -404,15 +421,14 @@ impl App {
             Event::Menu(id) if id >= ID_INSTALL_FIRST => {
                 if let Some(request) = self.updates.install(id) { self.check_updates(request); }
             }
+            Event::Menu(id) if (ID_COAT0..ID_LANG0).contains(&id) => {
+                if let Some(id) = self.packs.select((id - ID_COAT0) as u8) { self.switch_coat(d, id); }
+            }
+            Event::Coat(id, cached) => {
+                if let Some(id) = self.packs.complete(id, cached) { self.switch_coat(d, id); }
+            }
             Event::Menu(id) => {
                 handle_command(d, &mut self.audio, &mut self.sync, id);
-                let selected = COAT.load(Relaxed);
-                if selected != self.kind {
-                    // 托盘头像同步换肤（原 WM_COAT 分支），并让下一帧重画。
-                    self.kind = selected;
-                    d.set_tray_icon(&tray_frame(), SPR as u32, SPR as u32);
-                    self.last_paint = None;
-                }
                 if id == ID_QUIT { return Flow::Exit; }
             }
             Event::Hotkey(2) => { quit(d, &mut self.audio, &mut self.sync); return Flow::Exit; }
@@ -658,7 +674,8 @@ mod tests {
         let mut hashes = std::collections::HashSet::new();
         assert_eq!(cat::coat(-1).kind, 0);
         assert_eq!(cat::coat(99).kind, 0);
-        for (idx, k) in cat::COATS.iter().enumerate() {
+        for (idx, entry) in cat::COATS.iter().enumerate() {
+            let k = cat::fixture(idx);
             assert_eq!(k.kind as usize, idx);
             let mut pixels = Vec::new();
             for state in 0..=20 {
@@ -669,7 +686,7 @@ mod tests {
                 assert_eq!(image[3], 0);
                 if state == 0 { pixels.extend_from_slice(image); }
             }
-            assert!(hashes.insert(pixels), "duplicate coat: {}", k.name);
+            assert!(hashes.insert(pixels), "duplicate coat: {}", entry.name);
         }
     }
 
@@ -722,6 +739,7 @@ mod tests {
 
     #[test]
     fn menu_model_hides_windows_only_items_off_windows() {
+        let packs = coat_packs::Packs::new();
         fn ids(items: &[MenuItem]) -> Vec<MenuId> {
             let mut out = Vec::new();
             for it in items {
@@ -734,12 +752,12 @@ mod tests {
             out
         }
         SUPPORTS_POINTER_REPLACE.store(false, Relaxed);
-        let all = ids(&menu_model(&UpdateMenu::new()));
+        let all = ids(&menu_model(&UpdateMenu::new(), &packs));
         assert!(!all.contains(&ID_POINTER) && !all.contains(&ID_RESTORE));
         assert!(all.contains(&ID_TOGGLE) && all.contains(&ID_UPDATE_CHECK) && all.contains(&ID_QUIT));
         assert!(all.contains(&ID_UPDATE_AUTO) && all.contains(&ID_UPDATE_NOTIFY) && all.contains(&ID_RELEASES));
         SUPPORTS_POINTER_REPLACE.store(true, Relaxed);
-        let all = ids(&menu_model(&UpdateMenu::new()));
+        let all = ids(&menu_model(&UpdateMenu::new(), &packs));
         assert!(all.contains(&ID_POINTER) && all.contains(&ID_RESTORE));
         // 顺序与原 show_menu 一致：显隐、替代、品种、挂件、音效、音量、分隔、大小、速度、语言、更新、自启、恢复、分隔、退出。
         assert_eq!(all[..3], [ID_TOGGLE, ID_POINTER, ID_COAT0]);
@@ -748,9 +766,9 @@ mod tests {
         assert_eq!(all[all.len() - 3..], [ID_AUTOSTART, ID_RESTORE, ID_QUIT]);
         let mut updates = UpdateMenu::new();
         updates.updated = true;
-        assert_eq!(ids(&menu_model(&updates))[0], ID_UPDATE_NOTES);
+        assert_eq!(ids(&menu_model(&updates, &packs))[0], ID_UPDATE_NOTES);
         updates.refresh(update::Status::Available("v999.1.0".into()), false);
-        let menu = menu_model(&updates);
+        let menu = menu_model(&updates, &packs);
         assert!(matches!(&menu[0], MenuItem::Item { id, label, enabled: true, .. } if *id == updates.install_id && label.contains("v999.1.0")));
         assert!(ids(&menu).contains(&ID_UPDATE_CHECK));
         assert!(!all.contains(&updates.install_id));

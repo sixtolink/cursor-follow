@@ -1,3 +1,4 @@
 sounds/*.pcm binary
 src/update/*.blob binary
 src/update/test-*.txt text eol=lf
+coats/v1/*.txt text eol=lf

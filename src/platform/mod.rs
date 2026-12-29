@@ -50,6 +50,8 @@ pub enum Event {
     Hotkey(HotkeyId),
     /// 后台线程（更新检查）有结果；经 `post()` 投递，平台层在事件循环里排空后派发。
     Update,
+    /// 品种分包已处理，第二项表示是否有可离线复用的缓存。
+    Coat(u8, bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +173,15 @@ mod unix_audio;
 // InstanceGuard 只作为 single_instance() 的返回类型出现，名字不被引用：压掉 unused-import 警告。
 #[allow(unused_imports)]
 pub use imp::{alert, confirm, open_url, pcm_sink, single_instance, system_prefers_chinese, InstanceGuard};
+
+/// 与设置文件同目录，按缓存格式版本分开。这里只计算路径，下载时再创建目录。
+pub fn coat_cache_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    let dir = std::env::current_exe().ok()?.parent()?.to_owned();
+    #[cfg(not(windows))]
+    let dir = imp::settings_dir();
+    Some(dir.join("MeowFollow-coats").join("v1"))
+}
 
 /// 建桌面：Windows = DPI 感知、两个窗口、托盘 NIM_ADD（带头像与提示，一次加齐）；托盘失败 → Err(TrayUnavailable)。
 /// `icon` 是 128×128 直通 RGBA（canvas::finish 的输出），平台各自裁切缩放；`tip` 是托盘提示文字。

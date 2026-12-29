@@ -1,6 +1,6 @@
 //! 局部坐标的猫脸。皮毛按纬线贴在头部轮廓上，五官和耳朵共用同一个转角。
 use crate::canvas::Canvas;
-use crate::cat::{Coat, DEVON_REX, GOLDEN_SHADED, LI_HUA, MAINE_COON};
+use crate::cat::{Coat, ABYSSINIAN, DEVON_REX, GOLDEN_SHADED, LI_HUA, MAINE_COON, MUNCHKIN};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 type Pt = (f32, f32);
@@ -162,14 +162,7 @@ impl Pen<'_> {
 
 fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32, view: f32) {
     let depth = -turn * side;
-    let (width, height) = match coat.kind {
-        1 | 3 => (0.90, 1.10),
-        2 | GOLDEN_SHADED => (1.04, 0.86),
-        6 => (1.08, 1.03),
-        MAINE_COON => (1.02, 1.09),
-        DEVON_REX => (1.35, 1.22),
-        _ => (1., 1.),
-    };
+    let (width, height) = (coat.ear_width, coat.ear_height);
     // 与眼鼻共用略压缩的侧向透视，到侧面时仍能看到远耳；转入背面时自然交叠。
     let x = side * front * 18.8 + (2. - 9.*view) * turn;
     let sx = width * (0.92 + 0.08 * front.abs() + 0.10 * depth);
@@ -178,17 +171,22 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32, v
     let y = base + view*(5.5*depth - 0.8*front - 1.);
     let mut q = p.local(x, y, sx, height + 0.10 * depth - 0.03*view, flick.clamp(-0.4, 0.4));
     let fur = match coat.kind {
-        3 | 6 | MAINE_COON => coat.stripe,
+        3 | 6 | MAINE_COON | ABYSSINIAN => coat.stripe,
         LI_HUA | GOLDEN_SHADED | DEVON_REX => coat.shade,
         4 if side < 0. => coat.stripe,
         4 => coat.shade,
         _ => coat.fur,
     };
     let open = smooth((front + 0.45 + 0.30 * depth) / 1.2);
-    if coat.kind == DEVON_REX {
-        // 耳根低而宽，外缘向两侧展开。耳尖接近画布边缘时沿耳根收拢。
-        let rim = [(-6.,10.),(-11.,5.),(-12.,-4.),(lean-6.,-17.),(lean-3.,-21.5),(lean,-22.5),
-            (lean+3.,-21.5),(lean+6.,-17.),(12.,-4.),(11.,5.),(6.,10.)];
+    let rim = if coat.kind == DEVON_REX {
+        [(-6.,10.),(-11.,5.),(-12.,-4.),(lean-6.,-17.),(lean-3.,-21.5),(lean,-22.5),
+            (lean+3.,-21.5),(lean+6.,-17.),(12.,-4.),(11.,5.),(6.,10.)]
+    } else {
+        [(-12.,8.),(-11.,-4.),(-8.7,-11.),(lean-5.,-19.),(lean-2.,-21.8),(lean,-22.2),
+            (lean+2.,-21.8),(lean+5.,-19.),(8.7,-11.),(11.,-4.),(12.,8.)]
+    };
+    if matches!(coat.kind, DEVON_REX | ABYSSINIAN | MUNCHKIN) {
+        // 大耳朵靠近画布边缘时沿耳根收拢。
         let mut scale = 1.0_f32;
         for point in rim {
             let (u,v) = q.point(point);
@@ -197,10 +195,13 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32, v
                 if edge > 125. { scale = scale.min((125.-center)/(edge-center)); }
             }
         }
-        let mut shell = q.local(0.,0.,scale,scale,0.);
-        shell.poly(fur, rim);
+        q.x = (q.x.0*scale,q.x.1*scale);
+        q.y = (q.y.0*scale,q.y.1*scale);
+    }
+    q.poly(fur,rim);
+    if coat.kind == DEVON_REX {
         if open > 0.01 {
-            let mut inner = shell.local(lean*0.62,-9.,open,open,0.);
+            let mut inner = q.local(lean*0.62,-9.,open,open,0.);
             let tip = lean*0.38;
             inner.poly(coat.inner, [(-9.-lean*0.62,10.),(tip-4.,-6.),(tip-2.,-10.),
                 (tip+2.,-10.),(tip+4.,-6.),(9.-lean*0.62,10.)]);
@@ -209,7 +210,9 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32, v
         }
         return;
     }
-    q.poly(fur, [(-12., 8.), (-11., -4.), (-8.7, -11.), (lean-5., -19.), (lean-2., -21.8), (lean, -22.2), (lean+2., -21.8), (lean+5., -19.), (8.7, -11.), (11., -4.), (12., 8.)]);
+    if coat.kind == ABYSSINIAN {
+        q.poly(coat.fur,[(-11.,5.),(-10.,-5.),(lean-3.,-17.),(lean+3.,-17.),(10.,-5.),(11.,5.)]);
+    }
     if coat.kind == MAINE_COON {
         // 耳尖毛束跟随耳根摆动，跳扑和翻滚接近画布边缘时收短。
         let (u,v) = q.point((lean,-21.));
@@ -252,10 +255,10 @@ impl Head {
         let mut profile = PROFILE;
         match kind {
             1 => { profile[11].1 = 32.3; profile[12].1 = 31.9; }
-            2 | GOLDEN_SHADED => {
+            2 | GOLDEN_SHADED | MUNCHKIN => {
                 for (row, r) in profile[8..16].iter_mut().zip([33., 33.5, 33.4, 32.8, 32.4, 31., 28.5, 24.]) { row.1 = r; }
             }
-            3 => { profile[11].1 = 31.; profile[12].1 = 30.4; profile[13].1 = 28.8; }
+            3 | ABYSSINIAN => { profile[11].1 = 31.; profile[12].1 = 30.4; profile[13].1 = 28.8; }
             6 => {
                 for (row, w) in profile[8..17].iter_mut().zip([32.,33.,33.,32.,32.,31.,29.,24.,18.]) { row.1 = w; }
             }
@@ -375,6 +378,27 @@ impl Head {
             p.poly(shadow, [(-27.,18.), (-16.,21.), (0.,22.), (16.,21.), (27.,18.), (22.,21.), (17.,23.), (12.,24.5), (7.,25.5), (0.,26.), (-7.,25.5), (-12.,24.5), (-17.,23.), (-22.,21.)]);
         }
         match coat.kind {
+            MUNCHKIN => {
+                self.blaze(p,coat.light,&[(-12.,0.),(-5.,0.68),(6.,1.2),(15.,1.3),(24.,1.1)]);
+                for j in [-1.0_f32,0.,1.] {
+                    self.patch(p,j*0.39,coat.shade,&[(-22.,-0.13,0.13),(-15.,-0.09,0.09),
+                        (-7.-j.abs()*3.,0.,0.)]);
+                }
+                for side in [-1.,1.] {
+                    self.patch(p,1.38*side,coat.shade,&[(-8.,0.,0.),(-4.,-0.54,0.54),(-1.,0.,0.)]);
+                }
+            }
+            ABYSSINIAN => {
+                // 额心的棕色毛尖，眼眶内侧浅、外眼角深。
+                self.blaze(p,coat.shade,&[(-23.,0.38),(-19.,0.18),(-11.,0.05),(-7.,0.)]);
+                self.patch(p,PI,coat.stripe,&[(-23.,-0.3,0.3),(-12.,-0.11,0.11),(6.,0.,0.)]);
+                for side in [-1.,1.] {
+                    self.patch(p,side*0.44,coat.light,&[(-11.,0.,0.),(-8.,-0.26,0.26),
+                        (0.,-0.32,0.32),(7.,-0.22,0.22),(9.,0.,0.)]);
+                    self.patch(p,side*0.85,coat.shade,&[(-5.,0.,0.),(-3.,-0.10,0.10),
+                        (0.,-0.27,0.27),(1.,0.,0.)]);
+                }
+            }
             DEVON_REX => {
                 // 成对的波峰贴在额头与后脑，转到侧面时跟着头部曲面收窄。
                 for side in [-1.,1.] {
@@ -447,7 +471,7 @@ impl Head {
             _ => {}
         }
         match coat.kind {
-            LI_HUA => self.blaze(p,coat.bib,&[(5.,0.04),(8.,0.36),(11.,0.56),(15.,0.67),(20.,0.60),(24.,0.55)]),
+            LI_HUA | ABYSSINIAN => self.blaze(p,coat.bib,&[(5.,0.04),(8.,0.36),(11.,0.56),(15.,0.67),(20.,0.60),(24.,0.55)]),
             MAINE_COON => self.blaze(p,coat.bib,&[(3.,0.06),(6.,0.33),(9.,0.52),(16.,0.59),
                 (21.,0.71),(24.,0.90),(26.,1.3)]),
             1 | 2 => {
@@ -496,7 +520,7 @@ fn eye(p: &mut Pen, coat: &Coat, side: f32, state: u8, blink: f32, k: f32, turn:
     let curve = if smile { -3.6 } else { 2.8 };
     let lid = smooth((blink-0.60)/0.40);
     let y = blink + 0.65*curve*lid;
-    let wide = match coat.kind { 2 | GOLDEN_SHADED => 1.10, 3 => 0.96, DEVON_REX => 1.2, _ => 1. };
+    let wide = match coat.kind { 2 | GOLDEN_SHADED => 1.10, 3 => 0.96, DEVON_REX | MUNCHKIN => 1.2, _ => 1. };
     let open = 1. - blink;
     if open > 0.01 {
         let mut e = p.local(0., y, wide * (1. - lid), open, 0.);
@@ -504,7 +528,7 @@ fn eye(p: &mut Pen, coat: &Coat, side: f32, state: u8, blink: f32, k: f32, turn:
         e.oval(coat.iris, 0., 0.5, 5.15, h-1.65);
         e.oval(mix(coat.iris, 0xfff9ce, 0.52), 0., h-3., 3.4, 1.52);
         let dx = 0.85*turn - 0.24*side;
-        let pupil = if matches!(coat.kind,1|2|LI_HUA|MAINE_COON|GOLDEN_SHADED) { 3.25 } else { 4.0 };
+        let pupil = if matches!(coat.kind,1|2|LI_HUA|MAINE_COON|GOLDEN_SHADED|ABYSSINIAN) { 3.25 } else { 4.0 };
         e.oval(0x241d31, dx, -0.95, pupil, h-2.4);
         e.oval(0xffffff, dx-1.62, -0.40*h, 2.17, 2.22);
         e.oval(0xffffff, dx+2.58, 0.8, 1.03, 1.06);
@@ -556,8 +580,10 @@ pub fn draw(canvas: &mut Canvas, center: Pt, yaw: f32, tilt: f32, view: f32, ear
         let x = side * match coat.kind { 2 | GOLDEN_SHADED => 13.6, DEVON_REX => 14.5, _ => 12.75 };
         let depth = (angle+x/34.).cos();
         if depth < -0.24 { continue; }
-        let height = if coat.kind == DEVON_REX { 1.08 } else { 0.94 };
-        let mut q = surface.local(x,0.,1.05,height,0.);
+        let (height, slant) = match coat.kind {
+            DEVON_REX | MUNCHKIN => (1.08,0.), ABYSSINIAN => (0.83,-0.18*side), _ => (0.94,0.),
+        };
+        let mut q = surface.local(x,0.,1.05,height,slant);
         if depth > head.lens.ratio-0.2 {
             let stroke = smooth((depth-head.lens.ratio+0.12)/0.42);
             eye(&mut q, coat, side, state, blink.clamp(0.,1.), stroke, turn);

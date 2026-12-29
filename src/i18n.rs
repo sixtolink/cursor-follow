@@ -28,9 +28,21 @@ pub fn breeds() -> &'static str { pick("猫咪品种", "Coat") }
 const COAT_EN: [&str; crate::cat::COATS.len()] = [
     "Orange tabby", "Black", "British Shorthair", "Siamese", "Calico",
     "Silver shaded", "Ragdoll", "Chinese Li Hua", "Maine Coon",
-    "Golden shaded", "Devon Rex",
+    "Golden shaded", "Devon Rex", "Abyssinian", "Munchkin",
 ];
 pub fn coat(i: usize, zh: &'static str) -> &'static str { if RESOLVED.load(Relaxed) == 1 { zh } else { COAT_EN.get(i).copied().unwrap_or("Cat") } }
+pub fn coat_label(i: usize, zh: &'static str, state: crate::coat_packs::State) -> String {
+    use crate::coat_packs::State::*;
+    let name = coat(i, zh);
+    let status = match state {
+        Ready => return name.into(),
+        Remote => pick("下载", "Download"),
+        Loading => pick("加载中…", "Loading…"),
+        Failed => pick("重试", "Retry"),
+        Temporary => pick("仅本次", "This session only"),
+    };
+    format!("{name} · {status}")
+}
 pub fn pad() -> &'static str { pick("尾巴上的鼠标挂件", "Mouse charm") }
 pub fn sound() -> &'static str { pick("互动音效", "Sounds") }
 pub fn volume() -> &'static str { pick("音效音量", "Volume") }
@@ -75,11 +87,15 @@ mod tests {
         init(1, false); assert_eq!(app(), "喵随"); assert_eq!(size_name(4), "特大");
         assert_eq!(coat(9, crate::cat::COATS[9].name), "金渐层");
         assert_eq!(coat(10, crate::cat::COATS[10].name), "德文卷毛猫");
+        assert_eq!(coat(11, crate::cat::COATS[11].name), "阿比西尼亚猫");
+        assert_eq!(coat(12, crate::cat::COATS[12].name), "曼基康");
         assert_eq!(update_new_menu("v1.1.0"), "发现新版本 v1.1.0 · 安装并重启");
         assert_eq!(update_notify(), "更新推送");
         set(2); assert_eq!(app(), "MeowFollow"); assert_eq!(size_name(4), "Huge"); assert_eq!(speed_name(0), "Slow");
         assert_eq!(coat(9, crate::cat::COATS[9].name), "Golden shaded");
         assert_eq!(coat(10, crate::cat::COATS[10].name), "Devon Rex");
+        assert_eq!(coat(11, crate::cat::COATS[11].name), "Abyssinian");
+        assert_eq!(coat(12, crate::cat::COATS[12].name), "Munchkin");
         assert_eq!(update_new_menu("v1.1.0"), "Update available v1.1.0 · Install and restart");
         assert_eq!(update_notify(), "Update notifications");
         set(1); assert_eq!(speed_name(0), "慢");

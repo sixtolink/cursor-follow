@@ -86,7 +86,7 @@ fn place(board: &mut [u8], w: i32, h: i32, frame: &[u8], size: i32, dx: i32, dy:
 #[wasm_bindgen]
 impl MeowCore {
     /// `size_px`：猫画布边长 px（DPI 固定 1），桌面档位 64 迷你 / 96 小 / 128 中 / 176 大 / 224 特大；
-    /// ≤ 0 取默认 96，上限 512。默认毛色 1（玄猫），用 set_coat 换。
+    /// ≤ 0 取默认 96，上限 512。默认毛色 0（橘白虎斑）。
     /// `speed`：托盘速度档位，与 main.rs 的 SPEED 一致：0 慢 / 1 中（默认）/ 2 快，越界钳到 0..=2。
     #[wasm_bindgen(constructor)]
     pub fn new(size_px: i32, speed: i32) -> MeowCore {
@@ -94,7 +94,7 @@ impl MeowCore {
         Self {
             size,
             speed: clamp_speed(speed),
-            kind: 1,
+            kind: 0,
             screen: (0, 0),
             board: Vec::new(),
             pointer: None,
@@ -123,10 +123,17 @@ impl MeowCore {
         self.speed = clamp_speed(speed);
     }
 
-    /// 换毛色。沿用桌面版编号，越界时取最近的有效编号。
+    /// 页面核对 SHA-256 后传入分包。已经载入的品种供同一模块的所有实例复用。
+    #[wasm_bindgen]
+    pub fn load_coat(&self, i: i32, data: &[u8]) -> bool {
+        u8::try_from(i).ok().and_then(|id| cat::parse(id, data)).is_some_and(cat::register)
+    }
+
+    /// 换毛色。越界时取最近的有效编号，分包未就绪时保留当前猫。
     #[wasm_bindgen]
     pub fn set_coat(&mut self, i: i32) {
-        self.kind = i.clamp(0, cat::COATS.len() as i32 - 1);
+        let id = i.clamp(0, cat::COATS.len() as i32 - 1);
+        if cat::loaded(id).is_some() { self.kind = id; }
     }
 
     /// 推进一帧，返回整块画板的直通 RGBA8888（行主序、自上而下，长度 = frame_len()）。
@@ -232,13 +239,14 @@ impl MeowCore {
     /// 第 i 种毛色的中文名（越界回落到 0 橘白虎斑，与 cat::coat 一致）。
     #[wasm_bindgen]
     pub fn coat_name(&self, i: i32) -> String {
-        cat::coat(i).name.to_string()
+        cat::COATS.get(i as usize).unwrap_or(&cat::COATS[0]).name.to_string()
     }
 
-    /// 第 i 种毛色的八个颜色 0xRRGGBB：[fur, light, shade, stripe, bib, ink, iris, inner]。
+    /// 未加载的分包只返回色点 [fur]，就绪后为 [fur, light, shade, stripe, bib, ink, iris, inner]。
     #[wasm_bindgen]
     pub fn coat_colors(&self, i: i32) -> Vec<u32> {
-        let k = cat::coat(i);
+        let id = if (0..cat::COATS.len() as i32).contains(&i) { i } else { 0 };
+        let Some(k) = cat::loaded(id) else { return vec![cat::COATS[id as usize].swatch]; };
         vec![k.fur, k.light, k.shade, k.stripe, k.bib, k.ink, k.iris, k.inner]
     }
 }
@@ -290,15 +298,19 @@ mod tests {
     #[test]
     fn inputs_clamp_and_coat_tables_match_the_desktop() {
         let mut core = MeowCore::new(-5, 99);
-        let names = ["橘白虎斑","玄猫","英短蓝猫","暹罗","三花","银渐层","布偶","狸花猫","缅因猫","金渐层","德文卷毛猫"];
+        let names = ["橘白虎斑","玄猫","英短蓝猫","暹罗","三花","银渐层","布偶","狸花猫","缅因猫","金渐层","德文卷毛猫","阿比西尼亚猫","曼基康"];
+        assert_eq!(core.kind, 0);
+        assert!(!core.load_coat(257,cat::PACKS[1]));
+        assert!(!core.load_coat(2,cat::PACKS[1]));
         assert_eq!(core.coat_count() as usize, names.len());
         for (i, name) in names.iter().enumerate() {
             assert_eq!(core.coat_name(i as i32), *name);
+            if i > 0 { assert!(core.load_coat(i as i32, cat::PACKS[i])); }
             core.set_coat(i as i32);
             assert_eq!(core.kind, i as i32);
             // 同一画板换猫，下一帧就应使用对应毛色的描边。
             let frame = core.tick(i as f64 * 16., 128, 128, 256, 256, 0, 0, 0, 0, 0);
-            let ink = cat::COATS[i].ink.to_be_bytes();
+            let ink = cat::coat(i as i32).ink.to_be_bytes();
             assert!(frame.chunks_exact(4).any(|p| p[3] > 0 && p[..3] == ink[1..]), "{name}");
         }
         core.set_coat(99);

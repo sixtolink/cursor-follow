@@ -2,54 +2,16 @@
 use crate::{canvas::Canvas, face, rig::{Joint, Leg, Skeleton}};
 use std::f32::consts::TAU;
 
-#[derive(Clone, Copy)]
-pub struct Coat {
-    pub name: &'static str, pub kind: u8,
-    pub fur: u32, pub light: u32, pub shade: u32, pub stripe: u32, pub bib: u32, pub ink: u32, pub iris: u32, pub inner: u32,
-}
+#[path = "coat_catalog.rs"]
+mod catalog;
+pub use catalog::*;
 
-// 下标写入 ini，也作为网页选色编号。新增品种只追加。
 pub const LI_HUA: u8 = 7;
 pub const MAINE_COON: u8 = 8;
 pub const GOLDEN_SHADED: u8 = 9;
 pub const DEVON_REX: u8 = 10;
-pub const COATS: [Coat; 11] = [
-    Coat { name: "橘白虎斑", kind: 0,
-        fur: 0xffb754, light: 0xffda76, shade: 0xed8840, stripe: 0xd9632d,
-        bib: 0xfffbee, ink: 0x432734, iris: 0x278995, inner: 0xff9b9a },
-    Coat { name: "玄猫", kind: 1,
-        fur: 0x393444, light: 0x57505e, shade: 0x2b2839, stripe: 0x242231,
-        bib: 0x494450, ink: 0x1d1927, iris: 0xeaa733, inner: 0xcd8194 },
-    Coat { name: "英短蓝猫", kind: 2,
-        fur: 0x8496b1, light: 0xadbed3, shade: 0x617394, stripe: 0x52627a,
-        bib: 0xbdcada, ink: 0x293349, iris: 0xc67a2b, inner: 0xe09eac },
-    Coat { name: "暹罗", kind: 3,
-        fur: 0xefd3ae, light: 0xffeacc, shade: 0xc59674, stripe: 0x573c40,
-        bib: 0xffedd1, ink: 0x392733, iris: 0x38a7dc, inner: 0xe69795 },
-    Coat { name: "三花", kind: 4,
-        fur: 0xfff6df, light: 0xfffdf3, shade: 0xf19745, stripe: 0x403748,
-        bib: 0xfffdf5, ink: 0x402d31, iris: 0x809837, inner: 0xff9b9a },
-    Coat { name: "银渐层", kind: 5,
-        fur: 0xc5cbd1, light: 0xe9eef1, shade: 0x97a2b0, stripe: 0x657081,
-        bib: 0xfffcf6, ink: 0x37425a, iris: 0x399a70, inner: 0xe996a1 },
-    Coat { name: "布偶", kind: 6,
-        fur: 0xf4eadf, light: 0xfffaf3, shade: 0xc6aa99, stripe: 0x80666b,
-        bib: 0xfffdf8, ink: 0x493440, iris: 0x469fea, inner: 0xed99a5 },
-    Coat { name: "狸花猫", kind: LI_HUA,
-        fur: 0xb8895c, light: 0xe5b978, shade: 0x896044, stripe: 0x503532,
-        bib: 0xffe4b7, ink: 0x35262a, iris: 0x78ad49, inner: 0xf39a86 },
-    Coat { name: "缅因猫", kind: MAINE_COON,
-        fur: 0x626777, light: 0xadb3bf, shade: 0x494b5e, stripe: 0x343447,
-        bib: 0xfff2d8, ink: 0x242132, iris: 0xf6b438, inner: 0xef9b9d },
-    Coat { name: "金渐层", kind: GOLDEN_SHADED,
-        fur: 0xf6ab42, light: 0xffdb87, shade: 0xc76928, stripe: 0x793719,
-        bib: 0xfff1d1, ink: 0x4a271d, iris: 0x319369, inner: 0xf19d88 },
-    Coat { name: "德文卷毛猫", kind: DEVON_REX,
-        fur: 0xb5a3b8, light: 0xded0da, shade: 0x89768f, stripe: 0x695874,
-        bib: 0xfff1e8, ink: 0x372c43, iris: 0x58b4ad, inner: 0xf2a1ab },
-];
-
-pub fn coat(id: i32) -> &'static Coat { COATS.get(id as usize).unwrap_or(&COATS[0]) }
+pub const ABYSSINIAN: u8 = 11;
+pub const MUNCHKIN: u8 = 12;
 
 impl Coat {
     // 金渐层像烤面包，奶油色底毛经蜂蜜金过渡到焦糖棕。头顶和脊背共用色阶。
@@ -84,10 +46,11 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let depth = |i: usize| s.tail[i].z + s.tail[i+1].z;
     order.sort_by(|&i,&j| depth(i).total_cmp(&depth(j)));
     let radius = |i: usize| match k.kind {
-        2 | 5 | GOLDEN_SHADED => 6.,
+        2 | 5 | GOLDEN_SHADED | MUNCHKIN => 6.,
         6 => [4.8,6.3,8.7,10.,10.4,10.,9.5,8.4,6.1][i],
         MAINE_COON => [6.,8.,10.,11.,11.5,11.,10.,8.4,5.8][i],
         DEVON_REX => 4.5 - 0.23*i as f32,
+        ABYSSINIAN => 5.3 - 0.22*i as f32,
         _ => 5.25,
     };
     for i in order {
@@ -125,6 +88,9 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
                 MAINE_COON if along < 2.5 => k.stripe,
                 GOLDEN_SHADED => k.toasted(0.48 + 0.62*(along/8.).powi(3) - 0.12*v/r),
                 DEVON_REX if along > 6.8 => k.stripe,
+                ABYSSINIAN => face::mix(k.fur,k.stripe,((along-3.5)/3.).clamp(0.,1.)),
+                MUNCHKIN if along > 7. || along % 2. < 0.7 => k.stripe,
+                MUNCHKIN => k.fur,
                 0 | 4 | 5 if along > 7.25 => k.bib,
                 0 | 5 if (1.1..6.).contains(&along) && along % 2. > 1. => k.stripe,
                 6 if (3.1..7.7).contains(&along) && length > 1.
@@ -152,10 +118,6 @@ fn taper(c: &mut Canvas, a: Point, b: Point, r: f32, q: f32, color: u32) {
     c.polygon(&[point(a,r,u),point(b,q,u),point(b,q,v),point(a,r,v)],color);
 }
 
-fn leg_width(k: &Coat) -> f32 {
-    match k.kind { 2 | 6 => 13., 3 | DEVON_REX => 10.5, MAINE_COON => 14., _ => 12. }
-}
-
 fn leg_color(k: &Coat, far: f32) -> u32 {
     if k.kind == GOLDEN_SHADED { return face::mix(k.light,k.fur,far); }
     let dark = if k.kind == 4 { face::mix(k.fur,k.ink,0.21) } else { k.shade };
@@ -168,7 +130,7 @@ fn leg(c: &mut Canvas, b: &Leg, k: &Coat, far: f32, base: Joint) {
     let root = mix(xy(base), xy(b.root), 0.20);
     let knee = mix(xy(base), xy(b.knee), 0.70);
     let (ankle, foot) = (xy(b.hock), xy(b.foot));
-    let width = leg_width(k);
+    let width = k.leg;
     let fur = leg_color(k, far);
     let mut last = root;
     let mut radius = width*0.92;
@@ -198,8 +160,8 @@ fn leg(c: &mut Canvas, b: &Leg, k: &Coat, far: f32, base: Joint) {
 
 fn paw(c: &mut Canvas, b: &Leg, k: &Coat, far: f32) {
     let (ankle, foot) = (xy(b.hock), xy(b.foot));
-    let width = leg_width(k);
-    let sock = match k.kind { 1 | 2 => leg_color(k, far), 3 => k.stripe, LI_HUA => k.light, _ => k.bib };
+    let width = k.leg;
+    let sock = match k.kind { 1 | 2 => leg_color(k, far), 3 => k.stripe, LI_HUA => k.light, ABYSSINIAN => k.shade, _ => k.bib };
     let toes = face::mix(sock, k.ink, 0.10*far);
     let r = width * 0.5 + 1.2;
     if b.pad < 0.2 {
@@ -276,6 +238,14 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
         let fur = tones[(tone.clamp(0.,1.)*47.) as usize];
         let bar = |center: f32, width: f32| (along - center - 6.*(1.-up)).abs() < width;
         Some(match k.kind {
+            ABYSSINIAN => {
+                // 深色背线和短毛的深浅毛尖都随脊柱运动，避免屏幕坐标噪点。
+                let ridge = up.max(0.).powi(12);
+                let row = (18.*up).floor();
+                let ticks = (along*0.29 + row*0.61).fract().abs();
+                let tip = (1.-(ticks-0.5).abs()*4.).max(0.);
+                face::mix(fur,k.stripe,0.55*ridge + 0.21*tip)
+            }
             DEVON_REX if up > 0. => {
                 // 沿脊柱排布短卷毛，一明一暗两道弧随躯干一起转动。
                 let wave = along + 2.5*(9.*up).cos();
@@ -293,12 +263,50 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
     });
 }
 
+// 围巾绕颈部旋转，背面只看到一圈针织边，正面垂下围巾和金边招财牌。
+fn scarf(c: &mut Canvas, s: &Skeleton) {
+    let (sn,cs) = s.roll.sin_cos();
+    let (side,front) = (s.yaw.cos(),-s.yaw.sin());
+    let center = mix(xy(s.chest),xy(s.head),0.09 - 0.07*front);
+    let drop = (4.5+2.*front)*(1.-s.down);
+    let point = |x:f32,y:f32| (center.0+cs*x-sn*(y+drop),center.1+sn*x+cs*(y+drop));
+    let red = 0xb31734;
+    let shadow = 0x861731;
+    let gold = 0xffcd62;
+    let drape = (1.-s.down)*(0.85+0.6*front).clamp(0.,1.);
+    let x = 4.-11.*side;
+    let len = 13.5*drape;
+    if len > 2. {
+        taper(c,point(x,3.),point(x-4.,len),8.,6.7,shadow);
+        taper(c,point(x,2.),point(x-4.,len-0.8),7.,6.,red);
+        for d in [-3.,0.,3.] {
+            c.line(&[point(x+d,4.),point(x+d-4.,len)],1.2,0xd53b50);
+        }
+    }
+    let width = 15.5 + 2.8*front.abs();
+    let band = |y:f32| [point(-width,y-4.),point(-9.,y),point(3.,y+2.),point(width,y-3.)];
+    c.line(&band(1.),14.,shadow);
+    c.line(&band(0.),12.,red);
+    c.line(&band(-3.),2.,0xde4351);
+    c.line(&band(3.),1.3,0x9c1732);
+    if drape > 0.45 {
+        let tag = |u:f32,v:f32| point(x+4.+u+0.23*v,4.+v-0.23*u);
+        for (w,color) in [(10.5,shadow),(9.5,gold),(7.6,0xc62232)] {
+            c.line(&[tag(0.,0.),tag(0.,8.)],w,color);
+        }
+        // 两行七点字模，随吊牌一起倾斜。
+        for (i,row) in [0x2f,0x72,0x25,0x37,0x65,0x25,0x47,0,0x72,0x52,0x77,0x53,0x76,0x25,0x52].iter().enumerate() {
+            for j in 0..7 {
+                if row & (64 >> j) != 0 { disk(c,tag((j as f32-3.)*0.84,(i as f32-7.)*0.87+4.),0.51,gold); }
+            }
+        }
+    }
+}
+
 fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     let chest = xy(s.chest);
     // 纵向走时让远侧爪藏在圆润的身形里，避免爪尖从腰侧露出一小截。
-    let width = match k.kind {
-        2 | GOLDEN_SHADED => 22., 3 | DEVON_REX => 18., 6 => 21.5, MAINE_COON => 22.5, _ => 20.
-    }
+    let width = k.torso
         + (2.6*s.yaw.sin().powi(2) - 1.6)*s.view - 1.8*s.down;
     let (sn, cs) = s.roll.sin_cos();
     let offset = |p: Point, a: f32, b: f32| (p.0 + a*cs - b*sn, p.1 + a*sn + b*cs);
@@ -320,6 +328,10 @@ fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
                 leg(c,b,k,0.26,s.chest);
             }
         }
+    }
+    if k.kind == MUNCHKIN {
+        scarf(c,s);
+        return;
     }
     let front = (0.58-s.yaw.sin()).clamp(0.,1.)*(1.-s.view)*(1.-s.down);
     if front > 0.02 {
@@ -405,6 +417,21 @@ fn effects(c: &mut Canvas, s: &Skeleton, state: u8, phase: f32, k: &Coat) {
 /// 足端与腿 → 躯干 → 头和尾链。举爪只让抬起的部分越过脸。
 pub fn draw<'a>(c: &'a mut Canvas, s: &Skeleton, state: u8, phase: f32, k: &Coat) -> &'a [u8] {
     c.clear();
+    // 曼基康缩短承重腿的垂直段，保留迈步跨度、抬爪高度和尾坠锚点。
+    let mut short;
+    let s = if k.kind == MUNCHKIN {
+        short = *s;
+        let (sn,cs) = s.roll.sin_cos();
+        for leg in &mut short.legs {
+            let length = cs*(leg.foot.y-leg.root.y) - sn*(leg.foot.x-leg.root.x);
+            let lift = (length*0.21).clamp(0.,6.)*(1.-leg.pad)*(1.-s.down);
+            for (p,t) in [(&mut leg.knee,0.4),(&mut leg.hock,0.84),(&mut leg.foot,1.)] {
+                p.x += sn*lift*t;
+                p.y -= cs*lift*t;
+            }
+        }
+        &short
+    } else { s };
     let mut order = [0, 1, 2, 3];
     let depth = |i: usize| {
         let b = s.legs[i];
@@ -426,7 +453,7 @@ pub fn draw<'a>(c: &'a mut Canvas, s: &Skeleton, state: u8, phase: f32, k: &Coat
         if b.pad >= 0.15 && i < 2 && b.foot.z > s.head.z {
             if s.sit > 0.5 {
                 let forearm = mix(xy(b.knee),xy(b.hock),0.28);
-                taper(c,forearm,xy(b.foot),leg_width(k)*0.5,leg_width(k)*0.4,k.fur);
+                taper(c,forearm,xy(b.foot),k.leg*0.5,k.leg*0.4,k.fur);
             }
             paw(c,b,k,0.);
         }
@@ -448,7 +475,7 @@ mod tests {
     fn shifting_a_hind_leg_does_not_paint_a_shadow_over_the_coat() {
         let mut c = Canvas::new(128);
         let mut s = Rig::default().sample(0,8,0.,TAU/8.);
-        let k = &COATS[0];
+        let k = fixture(0);
         let before = draw(&mut c,&s,8,0.,k).to_vec();
         s.legs[2].knee.x -= 6.;
         let after = draw(&mut c,&s,8,0.,k);
@@ -465,7 +492,7 @@ mod tests {
     fn legs_stay_connected_and_the_face_stays_clear_while_turning() {
         let mut full = Canvas::new(96);
         let mut head = Canvas::new(96);
-        let k = &COATS[0];
+        let k = fixture(0);
         let pixel = |(x,y): Point| ((y*0.75) as usize * 96 + (x*0.75) as usize)*4;
         for state in [8,9,1] {
             let mut rig = Rig::default();
@@ -502,7 +529,7 @@ mod tests {
         assert!(occluded(&s,p.x,p.y,p.z+8.));
         assert!(!occluded(&s,p.x,p.y,p.z+30.));
         let mut canvas = Canvas::new(128);
-        let k = &COATS[6];
+        let k = fixture(6);
         let index = |j: Joint| (j.y as usize*128 + j.x as usize)*4;
         let initial = draw(&mut canvas,&s,8,0.,k).to_vec();
         for (i,t) in s.tail.iter_mut().enumerate() {
@@ -518,12 +545,12 @@ mod tests {
     #[test]
     fn new_coats_fit_in_the_smallest_canvas_during_motion() {
         let mut c = Canvas::new(64);
-        for kind in [LI_HUA, MAINE_COON, GOLDEN_SHADED, DEVON_REX] {
+        for kind in [LI_HUA, MAINE_COON, GOLDEN_SHADED, DEVON_REX, ABYSSINIAN, MUNCHKIN] {
             for state in [0, 2, 8, 14, 17, 18, 20] {
                 for i in 0..12 {
                     let phase = i as f32 / 12.;
                     let s = Rig::default().sample(i*67,state,phase,phase*TAU);
-                    let img = draw(&mut c,&s,state,phase,coat(kind.into()));
+                    let img = draw(&mut c,&s,state,phase,fixture(kind as usize));
                     for x in 0..64 {
                         for edge in [x, x*64, x*64+63, 63*64+x] {
                             assert!(img[edge*4+3] < 210, "coat {kind}, state {state}, phase {phase}");
@@ -534,7 +561,7 @@ mod tests {
         }
         // 斜向起跳时，转动的耳尖毛也要留在画布里。
         let s = Rig::default().sample(0,20,0.415,0.84);
-        let img = draw(&mut c,&s,20,0.415,&COATS[MAINE_COON as usize]);
+        let img = draw(&mut c,&s,20,0.415,fixture(MAINE_COON as usize));
         assert!((0..64).all(|x| img[x*4+3] < 200));
     }
 
@@ -544,7 +571,7 @@ mod tests {
         for i in [93, 94, 95] {
             let phase = ((i*13)%41) as f32/41.;
             let s = Rig::default().sample(i*67,14,phase,0.44*i as f32);
-            let img = draw(&mut c,&s,14,phase,&COATS[6]);
+            let img = draw(&mut c,&s,14,phase,fixture(6));
             assert!((0..64).all(|y| img[(y*64+63)*4+3] < 200));
         }
     }

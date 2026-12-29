@@ -221,6 +221,10 @@ fn config_home() -> std::path::PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+pub(super) fn settings_dir() -> std::path::PathBuf {
+    config_home().join("MeowFollow")
+}
+
 fn notify_send(args: &[&str]) -> bool {
     match Command::new("notify-send").args(args).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         Ok(mut child) => { std::thread::spawn(move || { let _ = child.wait(); }); true }
@@ -482,7 +486,7 @@ pub fn desktop(icon: &[u8], icon_width: u32, _icon_height: u32, tip: &str) -> Re
             if let Some(id) = hotkey_id(event.id) { super::post(Event::Hotkey(id)); }
         }
     }));
-    let ini = Ini::new(config_home().join("MeowFollow").join("meowfollow.ini"));
+    let ini = Ini::new(settings_dir().join("meowfollow.ini"));
     Ok(Box::new(LinuxDesktop { x, tray, shared, manager, wheel: Arc::new(AtomicI32::new(0)), live: false,
         volume_keys, scale, ini, prev_buttons: 0, exiting: false }))
 }

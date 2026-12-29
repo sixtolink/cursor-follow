@@ -168,6 +168,10 @@ fn app_support_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Library/Application Support/MeowFollow"))
 }
 
+pub(super) fn settings_dir() -> std::path::PathBuf {
+    app_support_dir().unwrap_or_else(std::env::temp_dir)
+}
+
 fn show_alert(text: &str, confirm: bool) -> bool {
     let Some(mtm) = MainThreadMarker::new() else { eprintln!("{text}"); return false; };
     let app = NSApplication::sharedApplication(mtm);
@@ -461,7 +465,7 @@ pub fn desktop(icon: &[u8], icon_width: u32, _icon_height: u32, tip: &str) -> Re
     let house = RcBlock::new(|_: NonNull<NSTimer>| { for ev in take_events() { deliver(ev); } });
     let housekeeping = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, true, &house) };
 
-    let ini = Ini::new(app_support_dir().unwrap_or_else(std::env::temp_dir).join("MeowFollow.ini"));
+    let ini = Ini::new(settings_dir().join("MeowFollow.ini"));
     Ok(Box::new(MacDesktop {
         mtm, app, win, layer, scale, main_height_pt, item, button, target, menu: Vec::new(), timer: None, housekeeping,
         monitor: None, wheel: Arc::new(AtomicI32::new(0)), manager, _activity: activity, ini, prev_buttons: 0, exiting: false,

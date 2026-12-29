@@ -2,6 +2,7 @@
 //! must serve the exact archive selected by that manifest for this platform.
 mod install;
 mod verify;
+pub(crate) use verify::sha256;
 pub use install::{acknowledge, Handoff};
 
 use crate::platform::{self, Event};
@@ -152,7 +153,7 @@ fn version(text: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(out)
 }
 
-fn hex<const N: usize>(s: &str) -> Option<[u8; N]> {
+pub(crate) fn hex<const N: usize>(s: &str) -> Option<[u8; N]> {
     if s.len() != 2 * N || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
