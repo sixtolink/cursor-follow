@@ -370,7 +370,7 @@ impl Desktop for MacDesktop {
     }
 
     /// ~/Library/Application Support/MeowFollow/MeowFollow.ini（§4.6）。
-    fn get_setting(&self, key: &str, default: i32) -> i32 { self.ini.get(key, default) }
+    fn try_get_setting(&self, key: &str, default: i32) -> std::io::Result<i32> { self.ini.get(key, default) }
     fn set_setting(&mut self, key: &str, value: i32) { self.ini.set(key, value); }
 
     /// 不做（macOS 不允许第三方替换全局指针，§9）。

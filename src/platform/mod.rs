@@ -134,7 +134,11 @@ pub trait Desktop {
     /// ini 里的 autostart 键由调用方按返回值写。
     fn set_autostart(&mut self, on: bool) -> bool;
     /// 设置读写，整数，节名 cat（size/speed/mousepad/autostart/sound/volume/replace/coat/lang/updatecheck/updatenotify）。
-    fn get_setting(&self, key: &str, default: i32) -> i32;
+    /// 删除等操作必须区分设置缺失和读失败。普通偏好读取失败时沿用默认值。
+    fn try_get_setting(&self, key: &str, default: i32) -> std::io::Result<i32>;
+    fn get_setting(&self, key: &str, default: i32) -> i32 {
+        self.try_get_setting(key, default).unwrap_or(default)
+    }
     fn set_setting(&mut self, key: &str, value: i32);
     /// 系统显示语言是否中文（i18n「跟随系统」）。Windows：GetUserDefaultUILanguage；mac：NSLocale.preferredLanguages；Linux：LC_ALL / LANG。
     /// 与自由函数 system_prefers_chinese() 相同：托盘不可用时（desktop() 失败）提示文案也要按系统语言，所以不依赖 Desktop。

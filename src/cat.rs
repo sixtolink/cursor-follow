@@ -284,44 +284,94 @@ fn back_fur(c: &mut Canvas, s: &Skeleton, k: &Coat, r: f32) {
     });
 }
 
-// 围巾绕颈部旋转，背面只看到一圈针织边，正面垂下围巾和金边招财牌。
+// 围巾在垂直于颈部的平面里绕一圈。先撤销翻滚，再投影回画布。
 fn scarf(c: &mut Canvas, s: &Skeleton) {
     let (sn,cs) = s.roll.sin_cos();
-    let (side,front) = (s.yaw.cos(),-s.yaw.sin());
-    let center = mix(xy(s.chest),xy(s.head),0.09 - 0.07*front);
-    let drop = (4.5+2.*front)*(1.-s.down);
-    let point = |x:f32,y:f32| (center.0+cs*x-sn*(y+drop),center.1+sn*x+cs*(y+drop));
-    let red = 0xb31734;
+    let (sp,cp) = Skeleton::elevation(s.view);
+    let (x,y,z) = (s.head.x-s.chest.x, s.head.y-s.chest.y, s.head.z-s.chest.z);
+    let (x,y) = (cs*x+sn*y, cs*y-sn*x);
+    // 还原颈部的水平朝向。头先于身体转动时，领口仍贴着脖子。
+    let forward = y*sp+z*cp;
+    let reach = x.hypot(forward).max(0.001);
+    let (side,front) = (-x/reach,forward/reach);
+    // 颈轴与肩宽方向叉乘，得到从颈心朝喉咙的方向。
+    let right = (front, side*sp, side*cp);
+    let (a,b,d) = (y*right.2-z*right.1, z*right.0-x*right.2, x*right.1-y*right.0);
+    let span = (a*a+b*b+d*d).sqrt().max(0.001);
+    let chin = (a/span,b/span,d/span);
+    let center = mix(xy(s.chest),xy(s.head),0.07);
+    let point = |u:f32,v:f32| (center.0+cs*u-sn*v,center.1+sn*u+cs*v);
+    let red = 0xc21d38;
     let shadow = 0x861731;
-    let gold = 0xffcd62;
-    let drape = (1.-s.down)*(0.85+0.6*front).clamp(0.,1.);
-    let x = 4.-11.*side;
-    let len = 13.5*drape;
-    if len > 2. {
-        taper(c,point(x,3.),point(x-4.,len),8.,6.7,shadow);
-        taper(c,point(x,2.),point(x-4.,len-0.8),7.,6.,red);
-        for d in [-3.,0.,3.] {
-            c.line(&[point(x+d,4.),point(x+d-4.,len)],1.2,0xd53b50);
-        }
+    let gold = 0xffd575;
+    // 迎面走跑时头胸重叠，围巾向两肩铺开，后领藏在脑后。
+    let overhead = ((z/span-0.74)/0.26).clamp(0.,1.)*(1.-s.down);
+    let mut ring = [(0.,0.,0.); 25];
+    for (i,p) in ring.iter_mut().enumerate() {
+        let (u,v) = (TAU*i as f32/24.).sin_cos();
+        *p = ((u*right.0+v*chin.0)*(1.+0.44*overhead),
+              (u*right.1+v*chin.1)*(1.-0.12*overhead),u*right.2+v*chin.2);
     }
-    let width = 15.5 + 2.8*front.abs();
-    let band = |y:f32| [point(-width,y-4.),point(-9.,y),point(3.,y+2.),point(width,y-3.)];
-    c.line(&band(1.),14.,shadow);
-    c.line(&band(0.),12.,red);
-    c.line(&band(-3.),2.,0xde4351);
-    c.line(&band(3.),1.3,0x9c1732);
-    if drape > 0.45 {
-        let tag = |u:f32,v:f32| point(x+4.+u+0.23*v,4.+v-0.23*u);
-        for (w,color) in [(10.5,shadow),(9.5,gold),(7.6,0xc62232)] {
-            c.line(&[tag(0.,0.),tag(0.,8.)],w,color);
+    let band = |r:f32,t:f32| ring.map(|(u,v,_)| point(r*u+t*x,r*v+t*y+8.*overhead));
+    // 斜搭的围巾末端和吊牌共用一个结。转到远侧或趴下时逐渐收进颈下。
+    let (u,v) = (0.78*side-0.12).sin_cos();
+    let depth = u*right.2+v*chin.2;
+    let drape = ((depth-0.14)*1.7).clamp(0.,1.)*(1.-s.down)*(1.-s.head_yaw.sin()).clamp(0.,1.);
+    let knot = mix((x,y-8.),(17.*(u*right.0+v*chin.0),17.*(u*right.1+v*chin.1)),drape);
+    let cloth = |x:f32,y:f32| point(knot.0+x-0.27*y,knot.1+y);
+    if drape > 0. {
+        let hem = |w:f32,h:f32| [cloth(-w,0.),cloth(w,0.),cloth(w,h-1.),cloth(-w,h)];
+        for x in [-5.,-2.,1.,4.] {
+            c.line(&[cloth(x,13.),cloth(x-0.4,17.-0.10*x)],2.1,red);
         }
-        // 两行七点字模，随吊牌一起倾斜。
-        for (i,row) in [0x2f,0x72,0x25,0x37,0x65,0x25,0x47,0,0x72,0x52,0x77,0x53,0x76,0x25,0x52].iter().enumerate() {
-            for j in 0..7 {
-                if row & (64 >> j) != 0 { disk(c,tag((j as f32-3.)*0.84,(i as f32-7.)*0.87+4.),0.51,gold); }
-            }
+        c.polygon(&hem(6.8,15.2),shadow);
+        c.polygon(&hem(5.9,14.2),red);
+        for x in [-4.,-1.,2.,5.] {
+            c.line(&[cloth(x,2.),cloth(x,13.-0.10*x)],1.1,0xe3434d);
         }
+        c.line(&[cloth(-5.,12.),cloth(5.,11.)],1.35,gold);
     }
+    c.line(&band(19.2,0.),14.,shadow);
+    c.line(&band(19.,0.045),12.,red);
+    c.line(&band(17.,0.12),3.2,0xe74350);
+    c.line(&band(21.,-0.065),1.65,0x9b1233);
+    // 针脚只沿近侧排布，侧边顺着弧度收窄。
+    let seam = band(19.,0.05);
+    let edge = band(20.,-0.04);
+    for i in 0..24 {
+        let width = (ring[i].2*2.).clamp(0.,1.4);
+        c.line(&[seam[i],mix(edge[i],edge[i+1],0.38)],width,0xe74350);
+    }
+    if drape > 0. {
+        let tag = |u:f32,v:f32| point(knot.0+4.5+u+0.16*v,knot.1+v-0.16*u);
+        lucky_tag(c,tag);
+    }
+}
+
+fn lucky_tag(c: &mut Canvas, tag: impl Fn(f32,f32) -> Point) {
+    let plaque = |w:f32,h:f32| {
+        let top = 9.-h;
+        let bot = 9.+h;
+        [tag(-w+2.,top),tag(w-2.,top),tag(w,top+2.),tag(w,bot-2.),
+         tag(w-2.,bot),tag(-w+2.,bot),tag(-w,bot-2.),tag(-w,top+2.)]
+    };
+    c.polygon(&plaque(6.6,11.),0x861731);
+    c.polygon(&plaque(5.9,10.3),0xffd575);
+    c.polygon(&plaque(4.6,8.9),0xae172b);
+    // 金线沿笔画连接，减小缩放时字模散点的闪烁。
+    let mut stroke = |pts: &[Point]| c.line(pts,1.,0xffeb98);
+    stroke(&[tag(-3.5,3.6),tag(-1.2,3.6)]);
+    stroke(&[tag(-2.3,2.),tag(-2.3,8.),tag(-3.2,8.)]);
+    stroke(&[tag(-3.5,6.),tag(-1.2,5.1)]);
+    stroke(&[tag(-0.5,2.4),tag(3.2,2.4),tag(2.9,4.6),tag(2.,4.6)]);
+    stroke(&[tag(1.,2.6),tag(0.6,4.),tag(-0.6,5.)]);
+    stroke(&[tag(-0.3,5.9),tag(3.1,5.9),tag(3.1,8.1),tag(-0.3,8.1),tag(-0.3,5.9)]);
+    stroke(&[tag(-3.3,14.4),tag(-3.3,10.),tag(-0.5,10.),tag(-0.5,14.4)]);
+    stroke(&[tag(-1.9,11.5),tag(-1.9,14.2),tag(-3.5,16.)]);
+    stroke(&[tag(-1.6,14.8),tag(-0.3,16.)]);
+    stroke(&[tag(0.5,11.8),tag(3.6,11.8)]);
+    stroke(&[tag(2.6,9.7),tag(2.6,16.),tag(1.6,16.)]);
+    stroke(&[tag(2.4,12.),tag(0.4,14.7)]);
 }
 
 fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
@@ -574,6 +624,34 @@ mod tests {
         for i in 1..128 {
             let step = green((i-1) as f32/127.) - green(i as f32/127.);
             assert!((0..=4).contains(&step), "tone {i}: {step}");
+        }
+    }
+
+    #[test]
+    fn munchkin_scarf_stays_below_the_face_and_the_tag_tucks_away() {
+        let mut c = Canvas::new(64);
+        let k = fixture(MUNCHKIN as usize);
+        for state in [0,8,9,1,11] {
+            for facing in [-1.,1.] {
+                let s = Rig::default().sample(0,state,0.,facing*TAU/4.);
+                let img = draw(&mut c,&s,state,0.,k);
+                let mut red = 0;
+                let mut gold = 0;
+                for (i,p) in img.chunks_exact(4).enumerate() {
+                    if p[0] > 135 && p[1] < 85 && p[2] < 115 {
+                        // 迎面走跑时，两耳之间不能冒出一块红领。
+                        assert!((i/64) as f32 > s.head.y*0.5-6., "{state} {facing}");
+                        red += 1;
+                    }
+                    if p[0] > 225 && p[1] > 140 && p[2] < 150 { gold += 1; }
+                }
+                assert!(red > 10, "{state} {facing}: {red}");
+                if state == 0 && facing < 0. {
+                    assert!(gold >= 8, "gold: {gold}");
+                } else {
+                    assert_eq!(gold,0,"{state} {facing}");
+                }
+            }
         }
     }
 

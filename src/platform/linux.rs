@@ -424,7 +424,7 @@ impl Desktop for LinuxDesktop {
     }
 
     /// $XDG_CONFIG_HOME/MeowFollow/meowfollow.ini（无 XDG_CONFIG_HOME → ~/.config）。
-    fn get_setting(&self, key: &str, default: i32) -> i32 { self.ini.get(key, default) }
+    fn try_get_setting(&self, key: &str, default: i32) -> std::io::Result<i32> { self.ini.get(key, default) }
     fn set_setting(&mut self, key: &str, value: i32) {
         if let Some(parent) = self.ini.path().parent() { let _ = std::fs::create_dir_all(parent); }
         self.ini.set(key, value);

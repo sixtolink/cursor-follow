@@ -99,6 +99,14 @@ fn ini_get(exe: &std::path::Path, key: &str, def: i32) -> i32 {
     unsafe { let mut buf = [0u16; 32]; GetPrivateProfileStringW(wide("cat").as_ptr(), wide(key).as_ptr(), wide(&def.to_string()).as_ptr(), buf.as_mut_ptr(), 32, ini_path(exe).as_ptr());
         String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(32)]).parse().unwrap_or(def) }
 }
+fn ini_try_get(exe: &std::path::Path, key: &str, def: i32) -> std::io::Result<i32> {
+    // GetPrivateProfileStringW 遇到独占锁也返回默认值。只有确实缺键、缺文件时才采用默认值。
+    match std::fs::File::open(exe.with_file_name("MeowFollow.ini")) {
+        Ok(_file) => Ok(ini_get(exe, key, def)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(def),
+        Err(e) => Err(e),
+    }
+}
 fn ini_set(exe: &std::path::Path, key: &str, val: i32) { unsafe { WritePrivateProfileStringW(wide("cat").as_ptr(), wide(key).as_ptr(), wide(&val.to_string()).as_ptr(), ini_path(exe).as_ptr()); } }
 
 // 每次显示使用独立的计时器 ID；KillTimer 不会清除已排队的 WM_TIMER，陈旧的按 id 丢弃。
@@ -344,7 +352,7 @@ impl Desktop for WinDesktop {
     }
 
     fn set_autostart(&mut self, on: bool) -> bool { unsafe { set_autostart(&self.exepath, on) } }
-    fn get_setting(&self, key: &str, default: i32) -> i32 { ini_get(&self.exepath, key, default) }
+    fn try_get_setting(&self, key: &str, default: i32) -> std::io::Result<i32> { ini_try_get(&self.exepath, key, default) }
     fn set_setting(&mut self, key: &str, value: i32) { ini_set(&self.exepath, key, value); }
 
     fn supports_pointer_replace(&self) -> bool { true }
@@ -640,6 +648,24 @@ pub fn wave(pcm: &[i16], rate: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_ini_does_not_look_like_a_missing_coat() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("meow-locked-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let exe = dir.join("MeowFollow.exe");
+        let ini = dir.join("MeowFollow.ini");
+        assert_eq!(ini_try_get(&exe,"coat",0).unwrap(),0);
+        std::fs::write(&ini,b"[cat]\r\ncoat=12\r\n").unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&ini).unwrap();
+        assert!(ini_try_get(&exe,"coat",0).is_err());
+        drop(lock);
+        assert_eq!(ini_try_get(&exe,"coat",0).unwrap(),12);
+        assert_eq!(ini_try_get(&exe,"size",96).unwrap(),96);
+        std::fs::remove_file(ini).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn portable_settings_follow_the_directory_and_survive_a_restart() {

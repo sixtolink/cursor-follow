@@ -14,8 +14,12 @@ impl Ini {
 
     pub fn path(&self) -> &Path { &self.path }
 
-    fn lines(&self) -> Vec<String> {
-        fs::read_to_string(&self.path).map(|text| text.lines().map(str::to_owned).collect()).unwrap_or_default()
+    fn lines(&self) -> std::io::Result<Vec<String>> {
+        match fs::read_to_string(&self.path) {
+            Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
     }
 
     fn split(line: &str) -> Option<(&str, &str)> {
@@ -23,22 +27,22 @@ impl Ini {
         Some((key.trim(), value.trim()))
     }
 
-    pub fn get(&self, key: &str, default: i32) -> i32 {
+    pub fn get(&self, key: &str, default: i32) -> std::io::Result<i32> {
         let mut inside = false;
-        for line in self.lines() {
+        for line in self.lines()? {
             let line = line.trim();
             if line.starts_with('[') { inside = line.eq_ignore_ascii_case(SECTION); continue; }
             if !inside { continue; }
             if let Some((k, v)) = Self::split(&line) {
-                if k == key { return v.parse().unwrap_or(default); }
+                if k == key { return Ok(v.parse().unwrap_or(default)); }
             }
         }
-        default
+        Ok(default)
     }
 
     /// 替换 `[cat]` 节里的键；节或键不存在就在节末尾（或文件末尾新建节）追加。
     pub fn set(&mut self, key: &str, value: i32) -> bool {
-        let mut lines = self.lines();
+        let Ok(mut lines) = self.lines() else { return false };
         let entry = format!("{key}={value}");
         let mut inside = false;
         let mut insert_at = None;
@@ -85,16 +89,27 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_settings_are_not_treated_as_an_empty_file() {
+        let mut ini = scratch("unreadable");
+        let bad = b"[cat]\ncoat=12\n\xff\n";
+        fs::write(ini.path(), bad).unwrap();
+        assert!(ini.get("coat", 0).is_err());
+        assert!(!ini.set("coat", 0));
+        assert_eq!(fs::read(ini.path()).unwrap(), bad);
+        fs::remove_file(ini.path()).unwrap();
+    }
+
+    #[test]
     fn reads_missing_keys_as_default_and_round_trips_integers() {
         let mut ini = scratch("roundtrip");
-        assert_eq!(ini.get("size", 96), 96);
+        assert_eq!(ini.get("size", 96).unwrap(), 96);
         assert!(ini.set("size", 128));
         assert!(ini.set("speed", 2));
-        assert_eq!(ini.get("size", 96), 128);
-        assert_eq!(ini.get("speed", 1), 2);
+        assert_eq!(ini.get("size", 96).unwrap(), 128);
+        assert_eq!(ini.get("speed", 1).unwrap(), 2);
         assert!(ini.set("size", 64));
-        assert_eq!(ini.get("size", 96), 64);
-        assert_eq!(ini.get("speed", 1), 2);
+        assert_eq!(ini.get("size", 96).unwrap(), 64);
+        assert_eq!(ini.get("speed", 1).unwrap(), 2);
         let text = fs::read_to_string(ini.path()).unwrap();
         assert!(text.starts_with("[cat]\nsize=64\nspeed=2\n"), "{text}");
         let _ = fs::remove_file(ini.path());
@@ -104,14 +119,14 @@ mod tests {
     fn reads_windows_style_files_and_keeps_other_sections() {
         let mut ini = scratch("crlf");
         fs::write(ini.path(), "[other]\r\nx=1\r\n[cat]\r\nvolume = 70\r\nlang=2\r\n[more]\r\ny=2\r\n").unwrap();
-        assert_eq!(ini.get("volume", 40), 70);
-        assert_eq!(ini.get("lang", 0), 2);
-        assert_eq!(ini.get("x", 0), 0);
+        assert_eq!(ini.get("volume", 40).unwrap(), 70);
+        assert_eq!(ini.get("lang", 0).unwrap(), 2);
+        assert_eq!(ini.get("x", 0).unwrap(), 0);
         assert!(ini.set("sound", 0));
         let text = fs::read_to_string(ini.path()).unwrap();
         // 读取接受 CRLF；写回统一为 LF（Windows 的 GetPrivateProfileStringW 两种都能读）。
         assert_eq!(text, "[other]\nx=1\n[cat]\nvolume = 70\nlang=2\nsound=0\n[more]\ny=2\n");
-        assert_eq!(ini.get("sound", 1), 0);
+        assert_eq!(ini.get("sound", 1).unwrap(), 0);
         let _ = fs::remove_file(ini.path());
     }
 }

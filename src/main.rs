@@ -37,7 +37,8 @@ const ID_VOL0: MenuId = 30;
 const ID_COAT0: MenuId = 40;
 // 品种只在末尾追加，后面的菜单编号随品种数顺延。
 const ID_REMOVE_COAT0: MenuId = ID_COAT0 + cat::COATS.len() as MenuId;
-const ID_LANG0: MenuId = ID_REMOVE_COAT0 + cat::COATS.len() as MenuId;
+const ID_REMOVE_CURRENT0: MenuId = ID_REMOVE_COAT0 + cat::COATS.len() as MenuId;
+const ID_LANG0: MenuId = ID_REMOVE_CURRENT0 + cat::COATS.len() as MenuId;
 const ID_RELEASES: MenuId = ID_LANG0 + 3;
 const ID_UPDATE_NOTIFY: MenuId = ID_RELEASES + 1;
 const ID_UPDATE_NOTES: MenuId = ID_RELEASES + 2;
@@ -111,15 +112,34 @@ fn coat_menu(packs: &coat_packs::Packs, current: i32) -> MenuItem {
     for (i, k) in cat::COATS.iter().enumerate() {
         let selected = current == i as i32;
         items.push(item(ID_COAT0 + i as MenuId, i18n::coat_label(i, k.name, packs.state(i)), selected));
-        if packs.removable(i) {
-            remove.push(item(ID_REMOVE_COAT0 + i as MenuId, i18n::remove_pack(i, k.name, selected), false));
+        if !selected && packs.removable(i) {
+            remove.push(item(ID_REMOVE_COAT0 + i as MenuId, i18n::remove_pack(i, k.name, false), false));
         }
+    }
+    if packs.removable(current as usize) {
+        if !remove.is_empty() { remove.push(MenuItem::Separator); }
+        let i = current as usize;
+        let id = ID_REMOVE_CURRENT0 + i as MenuId;
+        let label = i18n::remove_pack(i, cat::COATS[i].name, true);
+        // Linux 托盘没有原生确认框，最后一步留在菜单里。
+        #[cfg(target_os = "linux")]
+        remove.push(MenuItem::Sub { label, items: vec![item(id, i18n::confirm_switch(), false)] });
+        #[cfg(not(target_os = "linux"))]
+        remove.push(item(id, label, false));
     }
     if !remove.is_empty() {
         items.push(MenuItem::Separator);
         items.push(MenuItem::Sub { label: i18n::remove_packs().into(), items: remove });
     }
     MenuItem::Sub { label: i18n::breeds().into(), items }
+}
+
+// 菜单打开期间下载可能完成。只执行和菜单中显示的品种、切换后果都相符的命令。
+fn removal_target(cmd: MenuId, current: i32) -> Option<u8> {
+    let active = cmd >= ID_REMOVE_CURRENT0;
+    let base = if active { ID_REMOVE_CURRENT0 } else { ID_REMOVE_COAT0 };
+    let id = cmd.checked_sub(base)?;
+    (id > 0 && id < cat::COATS.len() as MenuId && active == (id as i32 == current)).then_some(id as u8)
 }
 
 fn menu_model(updates: &UpdateMenu, packs: &coat_packs::Packs) -> Vec<MenuItem> {
@@ -208,13 +228,20 @@ fn register_hotkeys(d: &mut dyn Desktop) {
 
 /// 托盘猫头也使用同一套实时矢量五官：128×128 直通 RGBA，平台层各自裁切缩放。
 fn tray_frame() -> Vec<u8> {
-    let coat = cat::coat(COAT.load(Relaxed));
+    tray_portrait(cat::coat(COAT.load(Relaxed)))
+}
+
+fn tray_portrait(coat: &cat::Coat) -> Vec<u8> {
     let mut c = canvas::Canvas::new(SPR);
     c.clear();
     if coat.kind == cat::MUNCHKIN {
-        c.line(&[(30.,71.),(49.,76.),(65.,71.)],12.,0xb31734);
-        c.line(&[(55.,74.),(57.,81.)],7.,0xffcd62);
-        c.line(&[(55.,74.),(57.,81.)],4.,0xc62232);
+        // 托盘最小只有 16 像素，保留弧形亮边和金色轮廓，省去字样与流苏。
+        let fold = |y:f32| [(29.,y),(38.,y+3.5),(48.,y+5.),(58.,y+3.5),(67.,y)];
+        c.line(&fold(70.5),13.,0x861731);
+        c.line(&fold(70.),11.,0xc21d38);
+        c.line(&fold(68.),2.5,0xe74350);
+        c.line(&[(54.,74.),(55.,79.)],9.,0xffd575);
+        c.line(&[(54.,74.),(55.,79.)],5.,0xae172b);
     }
     face::draw(&mut c, (48.,49.), -1.4, 0., 0., [0.,0.], 0., 0., 0, coat);
     c.finish(coat.ink).to_vec()
@@ -394,24 +421,25 @@ impl App {
         self.last_paint = None;
     }
 
-    fn remove_coat(&mut self, d: &mut dyn Desktop, id: u8) {
+    fn remove_coat(&mut self, d: &mut dyn Desktop, cmd: MenuId) {
+        let Some(id) = removal_target(cmd, self.kind) else { return };
         if !self.packs.removable(id as usize) { return; }
         let current = self.kind == i32::from(id);
-        // 当前包必须先能清除保存的选择，否则下次启动会重新下载。
-        let saved = d.get_setting("coat", 0);
-        if current && saved != 0 {
-            d.set_setting("coat", 0);
-            if d.get_setting("coat", saved) != 0 {
-                platform::alert(i18n::remove_pack_failed());
-                return;
-            }
+        #[cfg(not(target_os = "linux"))]
+        if current && !platform::confirm(&i18n::remove_question(id as usize)) {
+            return;
         }
-        if !self.packs.remove(id) {
-            if current && saved != 0 { d.set_setting("coat", saved); }
-            platform::alert(i18n::remove_pack_failed());
+        let Ok(saved) = d.try_get_setting("coat", 0) else {
+            platform::alert(i18n::remove_pack_failed(coat_packs::RemoveError::Settings));
+            return;
+        };
+        let result = self.packs.remove(id, self.kind, saved, |n| {
+            d.set_setting("coat", n);
+            d.get_setting("coat", -1) == n
+        });
+        if let Err(error) = result {
+            platform::alert(i18n::remove_pack_failed(error));
         } else if current {
-            // 清除先前等待切换的选择，后台下载完成后仍停在默认猫。
-            self.packs.select(0);
             self.switch_coat(d, 0);
         }
     }
@@ -466,7 +494,7 @@ impl App {
                 if let Some(id) = self.packs.select((id - ID_COAT0) as u8) { self.switch_coat(d, id); }
             }
             Event::Menu(id) if (ID_REMOVE_COAT0..ID_LANG0).contains(&id) => {
-                self.remove_coat(d, (id - ID_REMOVE_COAT0) as u8);
+                self.remove_coat(d, id);
             }
             Event::Coat(id, cached) => {
                 if let Some(id) = self.packs.complete(id, cached) { self.switch_coat(d, id); }
@@ -782,19 +810,50 @@ mod tests {
     }
 
     #[test]
+    fn tiny_munchkin_portrait_keeps_the_red_scarf_and_gold_trim() {
+        let portrait = tray_portrait(cat::fixture(cat::MUNCHKIN as usize));
+        for size in [16, 24, 32] {
+            let crop = platform::icon::crop(&portrait, SPR, size);
+            let neck = &crop[size * (size * 3 / 4)..];
+            assert!(neck.iter().any(|&[r,g,b,a]| a > 200. && r > 160. && g < 90. && b < 110.));
+            assert!(neck.iter().any(|&[r,g,b,a]| a > 200. && r > 220. && g > 140. && b < 150.));
+        }
+    }
+
+    #[test]
+    fn removal_commands_are_bound_to_the_coat_and_its_active_status() {
+        assert_eq!(removal_target(ID_REMOVE_COAT0 + 11, 12), Some(11));
+        assert_eq!(removal_target(ID_REMOVE_COAT0 + 11, 11), None);
+        assert_eq!(removal_target(ID_REMOVE_CURRENT0 + 12, 12), Some(12));
+        assert_eq!(removal_target(ID_REMOVE_CURRENT0 + 12, 11), None);
+        for id in [ID_REMOVE_COAT0, ID_REMOVE_CURRENT0, ID_LANG0, ID_INSTALL_FIRST] {
+            assert_eq!(removal_target(id, 0), None);
+        }
+    }
+
+    #[test]
     fn remove_submenu_contains_only_cached_packs_and_disappears_when_empty() {
         use std::fs;
         let dir = std::env::temp_dir().join(format!("meow-coat-menu-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("12.txt"), cat::PACKS[12]).unwrap();
+        fs::write(dir.join("11.txt"), cat::PACKS[11]).unwrap();
         let mut packs = coat_packs::Packs::in_dir(Some(dir.clone()));
-        let MenuItem::Sub { items, .. } = coat_menu(&packs, 12) else { panic!() };
-        assert!(matches!(&items[12], MenuItem::Item { id, checked: true, .. } if *id == ID_COAT0 + 12));
+        let MenuItem::Sub { items, .. } = coat_menu(&packs, 11) else { panic!() };
+        assert!(matches!(&items[11], MenuItem::Item { id, checked: true, .. } if *id == ID_COAT0 + 11));
         assert!(matches!(items[cat::COATS.len()], MenuItem::Separator));
         let Some(MenuItem::Sub { items: remove, .. }) = items.last() else { panic!() };
-        assert!(matches!(remove.as_slice(), [MenuItem::Item { id, checked: false, enabled: true, .. }]
-            if *id == ID_REMOVE_COAT0 + 12 && *id < ID_LANG0));
-        assert!(packs.remove(12));
+        let [MenuItem::Item { id, .. }, MenuItem::Separator, active] = remove.as_slice() else { panic!() };
+        assert_eq!(*id, ID_REMOVE_COAT0 + 12);
+        #[cfg(target_os = "linux")]
+        let active = match active {
+            MenuItem::Sub { items, .. } if items.len() == 1 => &items[0],
+            _ => panic!(),
+        };
+        assert!(matches!(active, MenuItem::Item { id, checked: false, enabled: true, .. }
+            if *id == ID_REMOVE_CURRENT0 + 11 && *id < ID_LANG0));
+        packs.remove(12, 11, 11, |_| panic!()).unwrap();
+        packs.remove(11, 11, 11, |n| n == 0).unwrap();
         let MenuItem::Sub { items, .. } = coat_menu(&packs, 0) else { panic!() };
         assert_eq!(items.len(), cat::COATS.len());
         assert!(matches!(&items[0], MenuItem::Item { checked: true, .. }));

@@ -5,6 +5,9 @@ use std::{fs, io::{self, ErrorKind, Read, Write}, path::{Path, PathBuf}};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State { Ready, Remote, Loading, Failed, Temporary }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RemoveError { InvalidPack, File, Settings, Restore }
+
 pub struct Packs {
     dir: Option<PathBuf>,
     states: [State; cat::COATS.len()],
@@ -19,9 +22,14 @@ impl Packs {
     pub(super) fn in_dir(dir: Option<PathBuf>) -> Self {
         let cache = dir.as_deref().filter(|p| valid_dir(p).is_ok());
         let states = std::array::from_fn(|i| {
-            if i == 0 || cache.is_some_and(|p| regular_file(&path(p, i as u8)).is_ok()) {
-                State::Ready
-            } else { State::Remote }
+            if i == 0 { return State::Ready; }
+            let Some(dir) = cache else { return State::Remote };
+            // 启动时只辨认分包格式，不为每个未选用的品种启动一次 openssl。
+            match read_bytes(dir, i as u8) {
+                Ok(data) if cat::parse(i as u8, &data).is_some() => State::Ready,
+                Err(e) if e.kind() == ErrorKind::NotFound => State::Remote,
+                _ => State::Failed,
+            }
         });
         Self { dir, states, wanted: None }
     }
@@ -32,20 +40,47 @@ impl Packs {
         id != 0 && self.states.get(id) == Some(&State::Ready)
     }
 
-    // 只删已知且校验通过的分包。菜单打开时可能有别的任务在运行，旧命令也要检查状态。
-    pub fn remove(&mut self, id: u8) -> bool {
-        if !self.removable(id as usize) { return false; }
-        let Some(dir) = &self.dir else { return false };
-        let result = read(dir, id).and_then(|_| {
-            // 校验期间目录可能变动，在删除之前再检查一次。
-            valid_dir(dir)?;
-            let p = path(dir, id);
-            regular_file(&p)?;
-            fs::remove_file(p)
-        });
-        if result.is_err_and(|e| e.kind() != ErrorKind::NotFound) { return false; }
+    // 先校验、再保存替代选择，最后只删除刚才核对过的那份内容。
+    pub fn remove(&mut self, id: u8, current: i32, saved: i32, mut persist: impl FnMut(i32) -> bool)
+        -> Result<(), RemoveError>
+    {
+        use RemoveError::*;
+        if !self.removable(id as usize) { return Err(InvalidPack); }
+        let dir = self.dir.as_deref().ok_or(File)?;
+        let original = match read_bytes(dir, id) {
+            Ok(data) if verified(id, &data).is_some() => Some(data),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) if e.kind() != ErrorKind::InvalidData => return Err(File),
+            _ => {
+                self.states[id as usize] = State::Failed;
+                return Err(InvalidPack);
+            }
+        };
+
+        // 切换时设置可能没写成功，当前外观和下次启动的选择不一定相同。
+        let active = current == i32::from(id);
+        let next = if active { 0 } else { current };
+        let change = (active || saved == i32::from(id)) && saved != next;
+        if change && !persist(next) { return Err(Settings); }
+
+        let result = match read_bytes(dir, id) {
+            Ok(data) if Some(&data) == original.as_ref() => fs::remove_file(path(dir, id)),
+            Ok(_) => Err(ErrorKind::InvalidData.into()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            if e.kind() != ErrorKind::NotFound {
+                let error = if e.kind() == ErrorKind::InvalidData {
+                    self.states[id as usize] = State::Failed;
+                    InvalidPack
+                } else { File };
+                if change && !persist(saved) { return Err(Restore); }
+                return Err(error);
+            }
+        }
         self.states[id as usize] = State::Remote;
-        true
+        if active { self.wanted = None; }
+        Ok(())
     }
 
     pub fn select(&mut self, id: u8) -> Option<u8> {
@@ -119,13 +154,13 @@ fn regular_file(p: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn read(dir: &Path, id: u8) -> io::Result<cat::Coat> {
+fn read_bytes(dir: &Path, id: u8) -> io::Result<Vec<u8>> {
     let p = path(dir, id);
     valid_dir(dir)?;
     regular_file(&p)?;
     let mut data = Vec::new();
     fs::File::open(p)?.take(cat::MAX_PACK as u64 + 1).read_to_end(&mut data)?;
-    verified(id, &data).ok_or(ErrorKind::InvalidData.into())
+    Ok(data)
 }
 
 fn save(dir: &Path, id: u8, data: &[u8]) -> Option<()> {
@@ -148,7 +183,9 @@ fn save(dir: &Path, id: u8, data: &[u8]) -> Option<()> {
 }
 
 fn obtain(dir: Option<&Path>, id: u8, fetch: impl FnOnce() -> Option<Vec<u8>>) -> Option<(cat::Coat, bool)> {
-    if let Some(coat) = dir.and_then(|p| read(p, id).ok()) { return Some((coat, true)); }
+    if let Some(coat) = dir.and_then(|p| read_bytes(p, id).ok()).and_then(|data| verified(id, &data)) {
+        return Some((coat, true));
+    }
     let data = fetch()?;
     let coat = verified(id, &data)?;
     Some((coat, dir.and_then(|p| save(p, id, &data)).is_some()))
@@ -157,6 +194,64 @@ fn obtain(dir: Option<&Path>, id: u8, fetch: impl FnOnce() -> Option<Vec<u8>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn remove_unused(packs: &mut Packs, id: u8) -> bool {
+        packs.remove(id, 0, 0, |_| panic!("unrelated setting")).is_ok()
+    }
+
+    #[test]
+    fn saved_selection_is_protected_even_when_a_different_cat_is_visible() {
+        let root = std::env::temp_dir().join(format!("meow-saved-{}", std::process::id()));
+        let dir = root.join("MeowFollow-coats/v1");
+        save(&dir, 11, cat::PACKS[11]).unwrap();
+        save(&dir, 12, cat::PACKS[12]).unwrap();
+        let mut packs = Packs::in_dir(Some(dir.clone()));
+        assert_eq!(packs.remove(12, 11, 12, |_| false), Err(RemoveError::Settings));
+        assert!(packs.removable(12) && path(&dir, 12).exists());
+        let mut saved = 12;
+        packs.remove(12, 11, saved, |n| { saved = n; true }).unwrap();
+        assert_eq!(saved, 11);
+        assert!(path(&dir, 11).exists() && !path(&dir, 12).exists());
+        assert!(!Packs::in_dir(Some(dir)).removable(12));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn changed_bytes_during_settings_write_abort_removal_and_restore_selection() {
+        let root = std::env::temp_dir().join(format!("meow-rollback-{}", std::process::id()));
+        let dir = root.join("MeowFollow-coats/v1");
+        save(&dir, 12, cat::PACKS[12]).unwrap();
+        let mut packs = Packs::in_dir(Some(dir.clone()));
+        let mut writes = Vec::new();
+        let result = packs.remove(12, 12, 12, |n| {
+            writes.push(n);
+            if n == 0 { fs::write(path(&dir, 12), cat::PACKS[11]).unwrap(); }
+            true
+        });
+        assert_eq!(result, Err(RemoveError::InvalidPack));
+        assert_eq!(writes, [0, 12]);
+        assert_eq!(fs::read(path(&dir, 12)).unwrap(), cat::PACKS[11]);
+        assert_eq!(packs.state(12), State::Failed);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_removing_the_visible_cat_cancels_a_pending_switch() {
+        let root = std::env::temp_dir().join(format!("meow-pending-{}", std::process::id()));
+        let dir = root.join("MeowFollow-coats/v1");
+        for active in [false, true] {
+            save(&dir, 12, cat::PACKS[12]).unwrap();
+            let mut packs = Packs::in_dir(Some(dir.clone()));
+            assert_eq!(packs.select_with(11, |_| true), None);
+            let current = if active { 12 } else { 0 };
+            let mut saved = current;
+            packs.remove(12, current, saved, |n| { saved = n; true }).unwrap();
+            assert_eq!(saved, 0);
+            assert_eq!(packs.complete(11, Some(true)), (!active).then_some(11));
+            assert_eq!(packs.state(12), State::Remote);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn every_pack_matches_its_pinned_digest() {
@@ -223,8 +318,8 @@ mod tests {
         let mut packs = Packs::in_dir(Some(dir.clone()));
         cat::fixture(12);
         assert_eq!(packs.select(12), Some(12));
-        assert!(!packs.remove(0) && !packs.remove(255));
-        assert!(packs.remove(12));
+        assert!(!remove_unused(&mut packs, 0) && !remove_unused(&mut packs, 255));
+        assert!(remove_unused(&mut packs, 12));
         assert!(!path(&dir, 12).exists());
         assert_eq!(fs::read(path(&dir, 0)).unwrap(), b"keep");
         assert_eq!(fs::read(path(&dir, 11)).unwrap(), cat::PACKS[11]);
@@ -232,19 +327,19 @@ mod tests {
         assert_eq!(packs.complete(12, Some(true)), None); // 忽略过期完成消息
         assert_eq!(packs.select_with(12, |_| true), None);
         assert_eq!(packs.state(12), State::Loading);
-        assert!(!packs.remove(12));
+        assert!(!remove_unused(&mut packs, 12));
         assert_eq!(packs.complete(12, None), None);
         assert_eq!(packs.state(12), State::Failed);
         assert_eq!(packs.select_with(12, |_| true), None);
         assert_eq!(packs.complete(12, Some(false)), Some(12));
         assert_eq!(packs.state(12), State::Temporary);
-        assert!(!packs.remove(12));
+        assert!(!remove_unused(&mut packs, 12));
         assert_eq!(packs.select(12), Some(12));
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn removal_rejects_replaced_files_and_treats_missing_packs_as_gone() {
+    fn invalid_cache_is_never_offered_for_removal_and_missing_packs_are_forgotten() {
         let root = std::env::temp_dir().join(format!("meow-replaced-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let dir = root.join("MeowFollow-coats").join("v1");
@@ -252,14 +347,21 @@ mod tests {
         let mut packs = Packs::in_dir(Some(dir.clone()));
         let p = path(&dir, 11);
         fs::write(&p, b"another file").unwrap();
-        assert!(!packs.remove(11));
+        assert!(!Packs::in_dir(Some(dir.clone())).removable(11));
+        assert!(!remove_unused(&mut packs, 11));
         assert_eq!(fs::read(&p).unwrap(), b"another file");
-        assert!(packs.removable(11));
+        assert!(!packs.removable(11));
+        assert_eq!(packs.state(11), State::Failed);
+        save(&dir, 11, cat::PACKS[11]).unwrap();
+        let mut packs = Packs::in_dir(Some(dir.clone()));
         fs::remove_file(&p).unwrap();
         fs::create_dir(&p).unwrap();
-        assert!(!packs.remove(11));
+        assert!(!remove_unused(&mut packs, 11));
         fs::remove_dir(&p).unwrap();
-        assert!(packs.remove(11));
+        save(&dir, 11, cat::PACKS[11]).unwrap();
+        let mut packs = Packs::in_dir(Some(dir.clone()));
+        fs::remove_file(&p).unwrap();
+        assert!(remove_unused(&mut packs, 11));
         assert_eq!(packs.state(11), State::Remote);
         fs::remove_dir_all(root).unwrap();
     }
@@ -285,14 +387,16 @@ mod tests {
             return;
         }
         link.unwrap();
-        assert!(!packs.remove(11));
+        assert!(!remove_unused(&mut packs, 11));
         #[cfg(windows)]
         fs::remove_dir(&dir).unwrap();
         #[cfg(unix)]
         fs::remove_file(&dir).unwrap();
-        fs::create_dir(&dir).unwrap();
+        save(&dir, 11, cat::PACKS[11]).unwrap();
+        let mut packs = Packs::in_dir(Some(dir.clone()));
+        fs::remove_file(path(&dir, 11)).unwrap();
         symlink_file(path(&other, 11), path(&dir, 11)).unwrap();
-        assert!(!packs.remove(11));
+        assert!(!remove_unused(&mut packs, 11));
         assert!(path(&dir, 11).is_symlink());
         assert_eq!(fs::read(path(&other, 11)).unwrap(), cat::PACKS[11]);
         fs::remove_dir_all(root).unwrap();

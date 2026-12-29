@@ -10,7 +10,7 @@ Choose from thirteen cats in the tray’s **Coat** menu. The **Abyssinian** has 
 
 Starting with v0.11.0, the desktop app and web demo include only the **Orange tabby** by default. When you first choose another cat, MeowFollow downloads its coat pack from the website and checks its SHA-256 against the expected value. The desktop app saves verified packs in `MeowFollow-coats/v1/` beside the settings file for offline use. On macOS and Linux, reading a pack requires `/usr/bin/openssl`, even when offline. The web demo uses the browser cache.
 
-In the tray, choose **Coat → Remove coat packs** and select a downloaded cat to delete its local pack. Removing the current coat switches back to Orange tabby. Selecting the removed coat again downloads a fresh copy.
+In the tray, choose **Coat → Remove coat packs**. Select an unused coat to delete its local copy. The current coat appears separately at the bottom. Confirm its removal to switch back to Orange tabby. You’ll need an internet connection to download a removed coat again.
 
 ## Download & install
 

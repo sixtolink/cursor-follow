@@ -46,12 +46,33 @@ pub fn coat_label(i: usize, zh: &'static str, state: crate::coat_packs::State) -
 pub fn remove_packs() -> &'static str { pick("删除品种包", "Remove coat packs") }
 pub fn remove_pack(i: usize, zh: &'static str, current: bool) -> String {
     let name = coat(i, zh);
-    let action = pick("删除", "Remove");
-    let suffix = if current { pick("，切回橘白虎斑", " and switch to Orange tabby") } else { "" };
-    format!("{action} {name}{suffix}")
+    if current {
+        format!("{} · {name}…", pick("删除当前品种", "Remove current coat"))
+    } else {
+        format!("{} {name}", pick("删除", "Remove"))
+    }
 }
-pub fn remove_pack_failed() -> &'static str {
-    pick("无法删除品种包，请检查缓存文件和目录权限。", "Could not remove the coat pack. Check the cached file and folder permissions.")
+#[cfg(target_os = "linux")]
+pub fn confirm_switch() -> &'static str {
+    pick("确认删除并切回橘白虎斑", "Remove and switch to Orange tabby")
+}
+#[cfg(not(target_os = "linux"))]
+pub fn remove_question(i: usize) -> String {
+    let name = coat(i, crate::cat::COATS[i].name);
+    if RESOLVED.load(Relaxed) == 1 {
+        format!("删除「{name}」的品种包并切回橘白虎斑？\n\n下次选择「{name}」时需要联网重新下载。")
+    } else {
+        format!("Remove {name} and switch to Orange tabby?\n\nYou’ll need an internet connection to download {name} again.")
+    }
+}
+pub fn remove_pack_failed(error: crate::coat_packs::RemoveError) -> &'static str {
+    use crate::coat_packs::RemoveError::*;
+    match error {
+        InvalidPack => pick("缓存文件未通过校验，已保留原文件。", "The cached file failed verification and was left untouched."),
+        File => pick("无法删除品种包，请检查缓存文件和目录权限。", "Could not remove the coat pack. Check the cached file and folder permissions."),
+        Settings => pick("无法读取或保存品种设置，已保留品种包。请检查设置文件是否被占用或只读。", "The coat pack was kept because the settings could not be read or saved. Check whether the settings file is locked or read-only."),
+        Restore => pick("删除失败，也无法恢复原设置。请重新选择要在启动时使用的猫。", "Removal failed and the previous setting could not be restored. Select the coat to use at startup again."),
+    }
 }
 pub fn pad() -> &'static str { pick("尾巴上的鼠标挂件", "Mouse charm") }
 pub fn sound() -> &'static str { pick("互动音效", "Sounds") }
@@ -101,7 +122,11 @@ mod tests {
         assert_eq!(coat(11, crate::cat::COATS[11].name), "阿比西尼亚猫");
         assert_eq!(coat(12, crate::cat::COATS[12].name), "曼基康");
         assert_eq!(remove_packs(), "删除品种包");
-        assert_eq!(remove_pack(12, "曼基康", true), "删除 曼基康，切回橘白虎斑");
+        assert_eq!(remove_pack(12, "曼基康", true), "删除当前品种 · 曼基康…");
+        #[cfg(not(target_os = "linux"))]
+        assert!(remove_question(12).contains("「曼基康」的品种包并切回橘白虎斑"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(confirm_switch(), "确认删除并切回橘白虎斑");
         assert_eq!(update_new_menu("v1.1.0"), "发现新版本 v1.1.0 · 安装并重启");
         assert_eq!(update_notify(), "更新推送");
         set(2); assert_eq!(app(), "MeowFollow"); assert_eq!(size_name(4), "Huge"); assert_eq!(speed_name(0), "Slow");
@@ -111,6 +136,10 @@ mod tests {
         assert_eq!(coat(12, crate::cat::COATS[12].name), "Munchkin");
         assert_eq!(remove_packs(), "Remove coat packs");
         assert_eq!(remove_pack(12, "曼基康", false), "Remove Munchkin");
+        #[cfg(not(target_os = "linux"))]
+        assert!(remove_question(12).contains("Remove Munchkin and switch to Orange tabby?"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(confirm_switch(), "Remove and switch to Orange tabby");
         assert_eq!(update_new_menu("v1.1.0"), "Update available v1.1.0 · Install and restart");
         assert_eq!(update_notify(), "Update notifications");
         set(1); assert_eq!(speed_name(0), "慢");
