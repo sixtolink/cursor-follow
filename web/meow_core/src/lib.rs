@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn inputs_clamp_and_coat_tables_match_the_desktop() {
         let mut core = MeowCore::new(-5, 99);
-        let names = ["橘白虎斑","玄猫","英短蓝猫","暹罗","三花","银渐层","布偶","狸花猫","缅因猫","金渐层","德文卷毛猫","阿比西尼亚猫","曼基康"];
+        let names = ["橘白虎斑","玄猫","英短蓝猫","暹罗","三花","银渐层","布偶","狸花猫","缅因猫","金渐层","德文卷毛猫","阿比西尼亚猫","曼基康","奶牛猫"];
         assert_eq!(core.kind, 0);
         assert!(!core.load_coat(257,cat::PACKS[1]));
         assert!(!core.load_coat(2,cat::PACKS[1]));

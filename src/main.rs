@@ -810,6 +810,20 @@ mod tests {
     }
 
     #[test]
+    fn cow_cat_portrait_keeps_a_white_muzzle_below_the_dark_mask() {
+        let portrait = tray_portrait(cat::fixture(cat::COW_CAT as usize));
+        for n in [16, 24, 32] {
+            let icon = platform::icon::crop(&portrait, SPR, n);
+            let pixel = |x, y| icon[(y*n/16)*n+x*n/16];
+            for [r,g,b,a] in [pixel(7,4),pixel(3,7),pixel(12,7)] {
+                assert!(a > 240. && r.max(g).max(b) < 100., "{n} {r} {g} {b}");
+            }
+            let [r,g,b,a] = pixel(7,12);
+            assert!(a > 240. && r.min(g).min(b) > 210., "{n} {r} {g} {b}");
+        }
+    }
+
+    #[test]
     fn tiny_munchkin_portrait_keeps_the_red_scarf_and_gold_trim() {
         let portrait = tray_portrait(cat::fixture(cat::MUNCHKIN as usize));
         for size in [16, 24, 32] {

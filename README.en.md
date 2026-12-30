@@ -6,7 +6,7 @@ A desktop cat that chases your mouse pointer, with a tiny mouse charm dangling f
 
 **Homepage (live demo · downloads): [meowf.lwertp.com](https://meowf.lwertp.com/)**
 
-Choose from thirteen cats in the tray’s **Coat** menu. The **Abyssinian** has a slender build, large ears and a finely ticked reddish-brown coat with a dark stripe down the back and a dark tail tip. The **Munchkin** has short legs, big round eyes and faint forehead markings on a pale silvery cream coat. A gold-trimmed lucky charm hangs from its red scarf. [Preview all thirteen cats](sprites/preview.png).
+Choose from fourteen cats in the tray’s **Coat** menu. The **Cow cat** has a mostly black coat and golden eyes. A narrow white stripe between its eyes widens into a white muzzle and chin. Its chest and all four paws are white too. The **Abyssinian** has a slender build, large ears and a finely ticked reddish-brown coat with a dark stripe down the back and a dark tail tip. The **Munchkin** has short legs, big round eyes and faint forehead markings on a pale silvery cream coat. A gold-trimmed lucky charm hangs from its red scarf. [Preview all fourteen cats](sprites/preview.png).
 
 Starting with v0.11.0, the desktop app and web demo include only the **Orange tabby** by default. When you first choose another cat, MeowFollow downloads its coat pack from the website and checks its SHA-256 against the expected value. The desktop app saves verified packs in `MeowFollow-coats/v1/` beside the settings file for offline use. On macOS and Linux, reading a pack requires `/usr/bin/openssl`, even when offline. The web demo uses the browser cache.
 

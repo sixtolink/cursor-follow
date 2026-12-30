@@ -23,7 +23,7 @@ pub struct Entry {
 }
 
 // 下标写入 ini，也作为网页选色编号。新增品种只追加。
-pub const COATS: [Entry; 13] = [
+pub const COATS: [Entry; 14] = [
     Entry { name: "橘白虎斑", swatch: 0xffb754, sha256: "" },
     Entry { name: "玄猫", swatch: 0x393444, sha256: "3140df0989cab4b8cf1b99375331700a285e86a82ab5a5e9faeb28403de04bb9" },
     Entry { name: "英短蓝猫", swatch: 0x8496b1, sha256: "62cfa8d3891e072050e1861a7d28d277b11a442cf38684f7f31dd88911ea969a" },
@@ -37,6 +37,7 @@ pub const COATS: [Entry; 13] = [
     Entry { name: "德文卷毛猫", swatch: 0xb5a3b8, sha256: "a57b8a2b32135fb2f1b0d319e67c3cb44e20e1c320bccd34436f9342e48f84b0" },
     Entry { name: "阿比西尼亚猫", swatch: 0xc8753e, sha256: "2b6fb764d4514780e0c4a44959ddf11c43c94ad4fd6415ea1b1fb08e89026b4f" },
     Entry { name: "曼基康", swatch: 0xe5d6c7, sha256: "bacbfaf01b2cea5e7ee880b311077b06eea2791cd00b41db22764d9251c6571a" },
+    Entry { name: "奶牛猫", swatch: 0x30313d, sha256: "99830a1fc40edc33ffff6d22986cbe4cc23b19f7b25578bf881161004b756941" },
 ];
 
 static LOADED: [OnceLock<Coat>; COATS.len()] = [const { OnceLock::new() }; COATS.len()];
@@ -98,6 +99,7 @@ pub const PACKS: [&[u8]; COATS.len()] = [
     include_bytes!("../coats/v1/10.txt"),
     include_bytes!("../coats/v1/11.txt"),
     include_bytes!("../coats/v1/12.txt"),
+    include_bytes!("../coats/v1/13.txt"),
 ];
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! 局部坐标的猫脸。皮毛按纬线贴在头部轮廓上，五官和耳朵共用同一个转角。
 use crate::canvas::Canvas;
-use crate::cat::{Coat, ABYSSINIAN, DEVON_REX, GOLDEN_SHADED, LI_HUA, MAINE_COON, MUNCHKIN};
+use crate::cat::{Coat, ABYSSINIAN, COW_CAT, DEVON_REX, GOLDEN_SHADED, LI_HUA, MAINE_COON, MUNCHKIN};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 type Pt = (f32, f32);
@@ -171,7 +171,7 @@ fn ear(p: &mut Pen, coat: &Coat, side: f32, turn: f32, front: f32, flick: f32, v
     let y = base + view*(5.5*depth - 0.8*front - 1.);
     let mut q = p.local(x, y, sx, height + 0.10 * depth - 0.03*view, flick.clamp(-0.4, 0.4));
     let fur = match coat.kind {
-        3 | 6 | MAINE_COON | ABYSSINIAN => coat.stripe,
+        3 | 6 | MAINE_COON | ABYSSINIAN | COW_CAT => coat.stripe,
         LI_HUA | DEVON_REX => coat.shade,
         GOLDEN_SHADED => coat.toasted(0.74),
         4 if side < 0. => coat.stripe,
@@ -482,6 +482,10 @@ impl Head {
             _ => {}
         }
         match coat.kind {
+            // 窄白鼻梁在眼下分向两颊，白下巴接到胸口。
+            COW_CAT => self.blaze(p,coat.bib,&[(-10.,0.),(-6.,0.075),(0.,0.11),
+                (4.,0.18),(6.,0.32),(8.,0.67),(10.,0.99),(14.,1.17),(19.,1.23),
+                (23.,1.17),(26.,1.14)]),
             GOLDEN_SHADED => self.blaze(p,coat.bib,&[(2.,0.),(5.,0.17),(7.,0.47),(10.,0.77),
                 (14.,0.92),(18.,1.),(21.,1.14),(24.,1.3),(26.,1.5)]),
             LI_HUA | ABYSSINIAN => self.blaze(p,coat.bib,&[(5.,0.04),(8.,0.36),(11.,0.56),(15.,0.67),(20.,0.60),(24.,0.55)]),
@@ -519,8 +523,9 @@ impl Head {
 
 fn eye(p: &mut Pen, coat: &Coat, side: f32, state: u8, blink: f32, k: f32, turn: f32) {
     let ink = coat.ink;
+    let lid_color = if coat.kind == COW_CAT { mix(coat.fur,coat.bib,0.60) } else { ink };
     if state == 14 {
-        p.line(ink, 2.6*k, [(3.8*side,-4.), (-3.*side,0.), (3.8*side,4.)]);
+        p.line(lid_color, 2.6*k, [(3.8*side,-4.), (-3.*side,0.), (3.8*side,4.)]);
         return;
     }
     let smile = matches!(state, 6 | 15..=17);
@@ -533,7 +538,7 @@ fn eye(p: &mut Pen, coat: &Coat, side: f32, state: u8, blink: f32, k: f32, turn:
     let curve = if smile { -3.6 } else { 2.8 };
     let lid = smooth((blink-0.60)/0.40);
     let y = blink + 0.65*curve*lid;
-    let wide = match coat.kind { 2 | GOLDEN_SHADED => 1.10, 3 => 0.96, DEVON_REX | MUNCHKIN => 1.2, _ => 1. };
+    let wide = match coat.kind { 2 | GOLDEN_SHADED | COW_CAT => 1.10, 3 => 0.96, DEVON_REX | MUNCHKIN => 1.2, _ => 1. };
     let open = 1. - blink;
     if open > 0.01 {
         let mut e = p.local(0., y, wide * (1. - lid), open, 0.);
@@ -541,14 +546,14 @@ fn eye(p: &mut Pen, coat: &Coat, side: f32, state: u8, blink: f32, k: f32, turn:
         e.oval(coat.iris, 0., 0.5, 5.15, h-1.65);
         e.oval(mix(coat.iris, 0xfff9ce, 0.52), 0., h-3., 3.4, 1.52);
         let dx = 0.85*turn - 0.24*side;
-        let pupil = if matches!(coat.kind,1|2|LI_HUA|MAINE_COON|GOLDEN_SHADED|ABYSSINIAN) { 3.25 } else { 4.0 };
+        let pupil = if matches!(coat.kind,1|2|LI_HUA|MAINE_COON|GOLDEN_SHADED|ABYSSINIAN|COW_CAT) { 3.25 } else { 4.0 };
         e.oval(0x241d31, dx, -0.95, pupil, h-2.4);
         e.oval(0xffffff, dx-1.62, -0.40*h, 2.17, 2.22);
         e.oval(0xffffff, dx+2.58, 0.8, 1.03, 1.06);
     }
     if blink > 0.55 {
         let bend = curve*lid;
-        p.line(ink, 2.65*k*smooth((blink-0.55)/0.30), [(-5.2,1.), (-3.0,1.+0.72*bend), (0.,1.+bend), (3.,1.+0.72*bend), (5.2,1.)]);
+        p.line(lid_color, 2.65*k*smooth((blink-0.55)/0.30), [(-5.2,1.), (-3.0,1.+0.72*bend), (0.,1.+bend), (3.,1.+0.72*bend), (5.2,1.)]);
     }
 }
 

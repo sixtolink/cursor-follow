@@ -28,7 +28,7 @@ pub fn breeds() -> &'static str { pick("猫咪品种", "Coat") }
 const COAT_EN: [&str; crate::cat::COATS.len()] = [
     "Orange tabby", "Black", "British Shorthair", "Siamese", "Calico",
     "Silver shaded", "Ragdoll", "Chinese Li Hua", "Maine Coon",
-    "Golden shaded", "Devon Rex", "Abyssinian", "Munchkin",
+    "Golden shaded", "Devon Rex", "Abyssinian", "Munchkin", "Cow cat",
 ];
 pub fn coat(i: usize, zh: &'static str) -> &'static str { if RESOLVED.load(Relaxed) == 1 { zh } else { COAT_EN.get(i).copied().unwrap_or("Cat") } }
 pub fn coat_label(i: usize, zh: &'static str, state: crate::coat_packs::State) -> String {
@@ -121,6 +121,7 @@ mod tests {
         assert_eq!(coat(10, crate::cat::COATS[10].name), "德文卷毛猫");
         assert_eq!(coat(11, crate::cat::COATS[11].name), "阿比西尼亚猫");
         assert_eq!(coat(12, crate::cat::COATS[12].name), "曼基康");
+        assert_eq!(coat(13, crate::cat::COATS[13].name), "奶牛猫");
         assert_eq!(remove_packs(), "删除品种包");
         assert_eq!(remove_pack(12, "曼基康", true), "删除当前品种 · 曼基康…");
         #[cfg(not(target_os = "linux"))]
@@ -134,6 +135,7 @@ mod tests {
         assert_eq!(coat(10, crate::cat::COATS[10].name), "Devon Rex");
         assert_eq!(coat(11, crate::cat::COATS[11].name), "Abyssinian");
         assert_eq!(coat(12, crate::cat::COATS[12].name), "Munchkin");
+        assert_eq!(coat(13, crate::cat::COATS[13].name), "Cow cat");
         assert_eq!(remove_packs(), "Remove coat packs");
         assert_eq!(remove_pack(12, "曼基康", false), "Remove Munchkin");
         #[cfg(not(target_os = "linux"))]

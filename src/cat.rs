@@ -12,6 +12,7 @@ pub const GOLDEN_SHADED: u8 = 9;
 pub const DEVON_REX: u8 = 10;
 pub const ABYSSINIAN: u8 = 11;
 pub const MUNCHKIN: u8 = 12;
+pub const COW_CAT: u8 = 13;
 
 impl Coat {
     // 让蜂蜜金占据大半个过渡区，最深的焦糖色留给毛尖。
@@ -108,7 +109,7 @@ fn tail(c: &mut Canvas, s: &Skeleton, k: &Coat) {
                 0 | 5 if (1.1..6.).contains(&along) && along % 2. > 1. => k.stripe,
                 6 if (3.1..7.7).contains(&along) && length > 1.
                     && ((dx*v-dy*u)/length - 0.49*r).abs() < 1.9 => 0xa88c89,
-                3 | 4 | 6 => k.stripe,
+                3 | 4 | 6 | COW_CAT => k.stripe,
                 _ => k.shade,
             };
             let shade = (0.18*(v/r+0.45*u/r) - 0.035).clamp(0.,0.21);
@@ -408,8 +409,15 @@ fn torso(c: &mut Canvas, s: &Skeleton, k: &Coat) {
     if front > 0.02 {
         // 坐直时颈部缩短，铃铛和胸毛随肩下移，露出下巴。
         let collar = mix(chest,xy(s.head),0.35 - 0.55*s.view*s.sit);
-        let bib = offset(collar, -6.*s.yaw.cos(), 18.*front);
-        taper(c,collar,bib,15.*front,9.*front,k.bib);
+        if k.kind == COW_CAT {
+            // 白胸毛在两爪间收尖，转身时随颈轴缩窄。
+            let tuft = [(-15.,-4.),(15.,-4.),(14.,12.),(9.,22.),(8.,18.),
+                (0.,30.),(-8.,18.),(-9.,22.),(-14.,12.)];
+            c.polygon(&tuft.map(|(x,y)| offset(collar,(x-0.27*y*s.yaw.cos())*front,y*front)),k.bib);
+        } else {
+            let bib = offset(collar, -6.*s.yaw.cos(), 18.*front);
+            taper(c,collar,bib,15.*front,9.*front,k.bib);
+        }
         if k.kind == MAINE_COON {
             let center = mix(chest,xy(s.head),0.18);
             for (scale,color) in [(1.,k.light),(0.75,k.bib)] {
@@ -656,9 +664,28 @@ mod tests {
     }
 
     #[test]
+    fn cow_cat_is_mostly_black_with_white_paws_and_chest() {
+        let mut c = Canvas::new(96);
+        let k = fixture(COW_CAT as usize);
+        for yaw in [-TAU/4.,0.,TAU/4.,TAU/2.] {
+            let s = Rig::default().sample(0,0,0.,yaw);
+            let img = draw(&mut c,&s,0,0.,k);
+            let pixels = img.chunks_exact(4).filter(|p| p[3] == 255);
+            let dark = pixels.clone().filter(|p| p[0] < 90).count();
+            let white = pixels.filter(|p| p[0] > 210 && p[2] > 210).count();
+            assert!(dark > 2*white && white > 30, "yaw {yaw}: {dark} dark, {white} white");
+            if yaw < 0. {
+                let chest = (s.head.y as usize + 28)*3/4;
+                assert!(img[chest*96*4..(chest+1)*96*4].chunks_exact(4)
+                    .filter(|p| p[0] > 230 && p[2] > 230 && p[3] == 255).count() >= 6);
+            }
+        }
+    }
+
+    #[test]
     fn new_coats_fit_in_the_smallest_canvas_during_motion() {
         let mut c = Canvas::new(64);
-        for kind in [LI_HUA, MAINE_COON, GOLDEN_SHADED, DEVON_REX, ABYSSINIAN, MUNCHKIN] {
+        for kind in [LI_HUA, MAINE_COON, GOLDEN_SHADED, DEVON_REX, ABYSSINIAN, MUNCHKIN, COW_CAT] {
             for state in [0, 2, 8, 14, 17, 18, 20] {
                 for i in 0..12 {
                     let phase = i as f32 / 12.;
