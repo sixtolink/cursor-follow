@@ -14,7 +14,7 @@
 
 ## 下载安装
 
-在[官网下载区](https://meowf.lwertp.com/#download)选择平台。默认从杭州下载，同一版本也可从 [GitHub Releases](https://github.com/sixtolink/cursor-follow/releases) 获取。
+在[官网下载区](https://meowf.lwertp.com/#download)选择平台。默认从杭州下载，连接失败时可点同一栏的「GitHub 备用」。两条链接指向同一版本、同名的压缩包。
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
@@ -22,7 +22,7 @@
 | macOS 13+（Apple Silicon / Intel） | `MeowFollow-vX.Y.Z-macos-universal.zip` | 解压得 `MeowFollow.app`，首次右键 → 打开（ad-hoc 签名，Gatekeeper 会拦一次）；菜单栏图标 |
 | Linux x64（X11 会话） | `MeowFollow-vX.Y.Z-linux-x64.tar.gz` | 解压后运行 `./MeowFollow`；需 `libasound2`；**不支持 Wayland**（登录时选 Xorg 会话），无托盘宿主时只剩快捷键 |
 
-`Xiaoyugan-cursors-vX.Y.Z.zip` 是与猫同画风的小鱼干主题 Windows 系统指针（16 个动画指针），解压后双击 `安装.bat` 生效，`卸载.bat` 恢复默认。
+`Xiaoyugan-cursors-vX.Y.Z.zip` 是与猫同画风的小鱼干主题 Windows 系统指针（17 个动画指针），解压后双击 `安装.bat` 生效，`卸载.bat` 恢复默认。
 
 ## 行为
 
@@ -42,7 +42,7 @@
 
 自动更新每 24 小时独立检查一次。开启后，手动点「检查更新」也会自动安装新版。新装默认两项都开，升级时沿用原有设置。关闭两项会停止后台版本检查，仍可手动检查。选择或恢复未缓存的猫时，喵随仍会请求对应的品种包。
 
-安装前会验证清单签名和安装包的 SHA-256，重启后保留设置和显隐状态。安装目录需可写，详见[更新设置](docs/运行与快捷键.md#更新设置)。
+喵随只根据[官网签名清单](https://meowf.lwertp.com/updates.txt)判断是否升级，安装前核对压缩包的 SHA-256。两条线路都失败时保留原程序，可从托盘重试。重启后保留设置和显隐状态。安装目录需可写，详见[更新设置](docs/运行与快捷键.md#更新设置)。
 
 从 v0.8.2 开始，右键托盘猫头，选择「官网下载页」即可打开[官网下载区](https://meowf.lwertp.com/#download)。自动更新优先从杭州下载，失败时尝试 GitHub 上的同版本安装包。v0.8.0 和 v0.8.1 仍从 GitHub 获取更新，连接困难时可从官网手动下载。
 

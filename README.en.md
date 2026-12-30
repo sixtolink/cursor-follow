@@ -14,7 +14,7 @@ In the tray, choose **Coat → Remove coat packs**. Select an unused coat to del
 
 ## Download & install
 
-Choose your platform on the [download page](https://meowf.lwertp.com/#download). The main links use the Hangzhou server. [GitHub Releases](https://github.com/sixtolink/cursor-follow/releases) hosts the same packages.
+Choose your platform on the [download page](https://meowf.lwertp.com/#download). The main links use the Hangzhou server. Each GitHub backup link points to the same filename and release tag.
 
 | Platform | File | Notes |
 |---|---|---|
@@ -22,7 +22,7 @@ Choose your platform on the [download page](https://meowf.lwertp.com/#download).
 | macOS 13+ (Apple Silicon / Intel) | `MeowFollow-vX.Y.Z-macos-universal.zip` | Unzip to `MeowFollow.app`; first launch: right-click → Open (ad-hoc signed, Gatekeeper warns once). Menu-bar icon |
 | Linux x64 (X11 session) | `MeowFollow-vX.Y.Z-linux-x64.tar.gz` | Unzip, run `./MeowFollow`; needs `libasound2`; **Wayland is not supported** (pick an Xorg session at login); without a tray host only hotkeys work |
 
-`Xiaoyugan-cursors-vX.Y.Z.zip` is a "dried little fish" animated cursor set for Windows drawn in the cat's style (16 cursors). Unzip and run `安装.bat` (install) / `卸载.bat` (uninstall) — plain PowerShell, user-profile only.
+`Xiaoyugan-cursors-vX.Y.Z.zip` is a "dried little fish" animated cursor set for Windows drawn in the cat's style (17 cursors). Unzip and run `安装.bat` (install) / `卸载.bat` (uninstall) — plain PowerShell, user-profile only.
 
 ## Behaviour
 
@@ -44,7 +44,7 @@ Automatic updates run on a separate 24-hour schedule. With this option on, **Che
 
 Starting with v0.8.2, right-click the tray icon and choose **Official downloads** to open the [download section on our website](https://meowf.lwertp.com/#download). Automatic updates try Hangzhou first and fall back to the same release on GitHub. Versions 0.8.0 and 0.8.1 download updates from GitHub only. If GitHub is unreachable, download the update from our website.
 
-MeowFollow verifies the manifest signature and archive checksum before installing. It preserves your settings and visibility across restarts. Updates need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar).
+Only the [signed website manifest](https://meowf.lwertp.com/updates.txt) determines which update MeowFollow offers. Both downloads must match the same SHA-256 digest. If both fail, the current app stays in place and you can retry from the tray. Updates preserve your settings and visibility across restarts. They need a writable installation directory and system tools (Windows tar, macOS OpenSSL/ditto/codesign, Linux OpenSSL/tar).
 
 ## Building
 

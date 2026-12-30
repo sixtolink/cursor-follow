@@ -190,8 +190,20 @@ impl Handoff {
     }
 
     fn rollback(&self) -> io::Result<()> {
-        fs::rename(&self.0.target, &self.0.next)?;
-        fs::rename(self.0.dir.0.join("previous"), &self.0.target)
+        let previous = self.0.dir.0.join("previous");
+        // Files can be replaced directly, even when the failed image has
+        // already disappeared. Only a non-empty app bundle must move aside.
+        #[cfg(target_os = "macos")]
+        if self.0.target.try_exists()? {
+            previous.symlink_metadata()?;
+            fs::rename(&self.0.target, &self.0.next)?;
+            if let Err(error) = fs::rename(previous, &self.0.target) {
+                let _ = fs::rename(&self.0.next, &self.0.target);
+                return Err(error);
+            }
+            return Ok(());
+        }
+        fs::rename(previous, &self.0.target)
     }
 
     pub fn restart(self, hidden: bool) {
@@ -246,6 +258,40 @@ fn cleanup(name: &str) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_rollback_never_discards_the_only_remaining_image() {
+        let root = Scratch::create(&std::env::temp_dir()).unwrap();
+        let exe = root.0.join("app");
+        fs::write(&exe, b"new").unwrap();
+        let dir = Scratch::create(&root.0).unwrap();
+        let handoff = Handoff(Prepared {
+            next: dir.0.join("next"),
+            dir,
+            exe: exe.clone(),
+            target: exe.clone(),
+            tag: "v1.2.3".into(),
+        });
+        assert!(handoff.rollback().is_err());
+        drop(handoff);
+        assert_eq!(fs::read(exe).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn broken_archive_leaves_no_staging_files() {
+        let root = Scratch::create(&std::env::temp_dir()).unwrap();
+        #[cfg(target_os = "macos")]
+        let exe = root.0.join("MeowFollow.app/Contents/MacOS/MeowFollow");
+        #[cfg(not(target_os = "macos"))]
+        let exe = root.0.join("MeowFollow");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"old").unwrap();
+        assert!(prepare(&exe, b"broken", "v1.2.3".into()).is_err());
+        assert_eq!(fs::read(exe).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
+    }
+
     #[test]
     fn swap_and_rollback_leave_original_settings_unchanged() {
         let root = Scratch::create(&std::env::temp_dir()).unwrap();
@@ -254,7 +300,7 @@ mod tests {
         let data = b"[cat]\r\ncoat=8\r\nsound=0\r\nupdatecheck=0\r\nother=123\r\n";
         fs::write(&ini, data).unwrap();
         fs::write(&exe, b"old").unwrap();
-        for missing in [true, false] {
+        for (missing, disappeared) in [(true, false), (false, false), (false, true)] {
             let dir = Scratch::create(&root.0).unwrap();
             let next = dir.0.join("next");
             if !missing {
@@ -274,6 +320,10 @@ mod tests {
                 let handoff = result.unwrap();
                 assert_eq!(fs::read(&exe).unwrap(), b"new");
                 assert_eq!(fs::read(&ini).unwrap(), data);
+                if disappeared {
+                    // The new image vanished before the child could start.
+                    fs::remove_file(&exe).unwrap();
+                }
                 handoff.rollback().unwrap();
             }
             assert_eq!(fs::read(&exe).unwrap(), b"old");

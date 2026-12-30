@@ -9,7 +9,7 @@ use crate::platform::{self, Event};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Mutex,
 };
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 pub const RELEASE_URL: &str = "https://meowf.lwertp.com/#download";
 pub const NOTES_URL: &str = "https://meowf.lwertp.com/#changelog";
 const MANIFEST: &str = "https://meowf.lwertp.com/updates.txt";
+const MAX_MANIFEST: usize = 4096;
 const DOWNLOADS: [&str; 2] = [
     "https://dl.lwertp.com/meowfollow",
     "https://github.com/sixtolink/cursor-follow/releases/download",
@@ -110,13 +111,17 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn create(parent: &Path) -> std::io::Result<Self> {
         use std::time::{SystemTime, UNIX_EPOCH};
+        // Concurrent checks may see the same clock tick. Keep the 32-hex
+        // suffix understood by the Windows handoff protocol.
+        static SEQUENCE: AtomicU32 = AtomicU32::new(0);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
         let dir = parent.join(format!(
-            ".meowfollow-{:08x}-{stamp:032x}",
-            std::process::id()
+            ".meowfollow-{:08x}-{stamp:024x}{:08x}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed),
         ));
         let builder = &mut fs::DirBuilder::new();
         #[cfg(unix)]
@@ -169,14 +174,18 @@ struct Release {
     digest: [u8; 32],
 }
 
-fn parse_manifest(raw: &[u8]) -> Option<Release> {
+fn parse_manifest(raw: &[u8], platform: &str) -> Option<Release> {
+    if raw.len() > MAX_MANIFEST || !raw.is_ascii() {
+        return None;
+    }
     let text = std::str::from_utf8(raw).ok()?;
     let (sig, body) = text.split_once('\n')?;
     if !verify::signed(body.as_bytes(), &hex(sig)?) {
         return None;
     }
 
-    let mut lines = body.lines();
+    // Exactly four LF-terminated lines. Never normalize signed bytes.
+    let mut lines = body.strip_suffix('\n')?.split('\n');
     let tag = lines.next()?.strip_prefix("MeowFollow/1 ")?;
     let number = version(tag.strip_prefix('v')?)?;
     let mut selected = None;
@@ -190,7 +199,7 @@ fn parse_manifest(raw: &[u8]) -> Option<Release> {
             return None;
         }
         let digest = hex(sum)?;
-        if os == std::env::consts::OS {
+        if os == platform {
             selected = Some(Release {
                 tag: tag.into(),
                 version: number,
@@ -260,6 +269,9 @@ fn download_package(
     for source in DOWNLOADS {
         let url = format!("{source}/{}/{}", release.tag, release.asset);
         if let Some(bytes) = get(&url, MAX_PACKAGE) {
+            if !(1..=MAX_PACKAGE).contains(&bytes.len()) {
+                continue;
+            }
             if verify::sha256(&bytes)? == release.digest {
                 return Some(bytes);
             }
@@ -269,7 +281,8 @@ fn download_package(
 }
 
 fn fetch(request: &Check) -> Option<(Status, Option<install::Prepared>)> {
-    let release = parse_manifest(&platform::http_get(MANIFEST, 4096)?)?;
+    let raw = platform::http_get(MANIFEST, MAX_MANIFEST)?;
+    let release = parse_manifest(&raw, std::env::consts::OS)?;
     let progress = decision(&release, request);
     if !matches!(progress, Status::Downloading(_)) {
         return Some((progress, None));
@@ -297,7 +310,7 @@ fn fetch(request: &Check) -> Option<(Status, Option<install::Prepared>)> {
         }
         platform::http_get(url, limit)
     })?;
-    if !request.enabled() {
+    if !request.enabled() || STATE.lock().unwrap().status == Status::Closed {
         return None;
     }
     let exe = std::env::current_exe().ok()?;
@@ -412,8 +425,25 @@ mod tests {
 
     #[test]
     fn download_prefers_the_mirror_and_retries_only_the_same_package() {
-        let text = include_str!("update/test-v0.7.0.txt").replace("\r\n", "\n");
-        let mut release = parse_manifest(text.as_bytes()).unwrap();
+        assert_eq!(RELEASE_URL, "https://meowf.lwertp.com/#download");
+        assert_eq!(NOTES_URL, "https://meowf.lwertp.com/#changelog");
+        assert_eq!(MANIFEST, "https://meowf.lwertp.com/updates.txt");
+        assert!(!platform::allow_redirects(MANIFEST));
+        let fixture = include_str!("update/test-v0.7.0.txt");
+        for (os, suffix) in [
+            ("windows", "win-x64.zip"),
+            ("linux", "linux-x64.tar.gz"),
+            ("macos", "macos-universal.zip"),
+        ] {
+            let mut release = parse_manifest(fixture.as_bytes(), os).unwrap();
+            assert_eq!(release.asset, format!("MeowFollow-v0.7.0-{suffix}"));
+            let line = fixture.lines().find(|line| line.ends_with(suffix)).unwrap();
+            assert_eq!(hex(&line[..64]), Some(release.digest));
+            exercise_download(&mut release);
+        }
+    }
+
+    fn exercise_download(release: &mut Release) {
         let valid = b"expected package".to_vec();
         release.digest = verify::sha256(&valid).unwrap();
         let primary = format!("https://dl.lwertp.com/meowfollow/v0.7.0/{}", release.asset);
@@ -421,8 +451,8 @@ mod tests {
             "https://github.com/sixtolink/cursor-follow/releases/download/v0.7.0/{}",
             release.asset
         );
-        assert_eq!(RELEASE_URL, "https://meowf.lwertp.com/#download");
-        assert_eq!(NOTES_URL, "https://meowf.lwertp.com/#changelog");
+        assert!(!platform::allow_redirects(&primary));
+        assert!(platform::allow_redirects(&backup));
         for (responses, success) in [
             (vec![Some(valid.clone())], true),
             (vec![None, Some(valid.clone())], true),
@@ -433,7 +463,7 @@ mod tests {
             let mut expected = [primary.as_str(), backup.as_str()]
                 .into_iter()
                 .zip(responses);
-            let package = download_package(&release, |url, limit| {
+            let package = download_package(release, |url, limit| {
                 let (source, response) = expected.next().expect("unexpected extra request");
                 assert_eq!(url, source);
                 assert_eq!(limit, MAX_PACKAGE);
@@ -445,9 +475,28 @@ mod tests {
     }
 
     #[test]
+    fn invalid_package_sizes_are_rejected_even_if_the_digest_matches() {
+        let mut release =
+            parse_manifest(include_bytes!("update/test-v0.7.0.txt"), "windows").unwrap();
+        release.digest = verify::sha256(&[]).unwrap();
+        assert!(download_package(&release, |_, _| Some(vec![])).is_none());
+
+        // SHA-256 of 32 MiB + 1 zero bytes. No large hash needed in the test.
+        release.digest =
+            hex("bdf7fbb54387c24608fd757a1b31c32cabcd7b6bee8ff3345c897139fffc072a").unwrap();
+        let mut oversized = Some(vec![0; 32 * 1024 * 1024 + 1]);
+        assert!(download_package(&release, |_, limit| {
+            assert_eq!(limit, 32 * 1024 * 1024);
+            oversized.take()
+        })
+        .is_none());
+    }
+
+    #[test]
     fn signed_fixture_selects_this_platform_and_rejects_tampering() {
-        let text = include_str!("update/test-v0.7.0.txt").replace("\r\n", "\n");
-        let release = parse_manifest(text.as_bytes()).unwrap();
+        let text = include_str!("update/test-v0.7.0.txt");
+        let parse = |raw: &[u8]| parse_manifest(raw, std::env::consts::OS);
+        let release = parse(text.as_bytes()).unwrap();
         assert_eq!(release.tag, "v0.7.0");
         assert!(release.version < version(env!("CARGO_PKG_VERSION")).unwrap());
         assert!(release.asset.contains(if cfg!(windows) {
@@ -455,13 +504,16 @@ mod tests {
         } else {
             std::env::consts::OS
         }));
-        assert!(parse_manifest(text.replace("v0.7.0", "v9.9.9").as_bytes()).is_none());
-        assert!(parse_manifest(text[1..].as_bytes()).is_none());
-        assert!(parse_manifest(text.trim_end().as_bytes()).is_none());
-        assert!(parse_manifest(&[0xff]).is_none());
-        let mut broken = text.into_bytes();
+        assert!(parse_manifest(text.as_bytes(), "unknown").is_none());
+        assert!(parse(text.replace("v0.7.0", "v9.9.9").as_bytes()).is_none());
+        assert!(parse(&text.as_bytes()[1..]).is_none());
+        assert!(parse(text.trim_end().as_bytes()).is_none());
+        assert!(parse(text.replace('\n', "\r\n").as_bytes()).is_none());
+        assert!(parse(format!("{text}\n").as_bytes()).is_none());
+        assert!(parse(&[0xff]).is_none());
+        let mut broken = text.as_bytes().to_vec();
         broken[9] ^= 1;
-        assert!(parse_manifest(&broken).is_none());
+        assert!(parse(&broken).is_none());
         assert_eq!(
             verify::sha256(b"abc"),
             hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")

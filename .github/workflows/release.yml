@@ -27,10 +27,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF_TYPE" = tag
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$ ]]
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           test "$GITHUB_REF_NAME" = "v$version"
-          grep -Fxq "## $GITHUB_REF_NAME" CHANGELOG.md
+          test "$(grep -m1 '^## ' CHANGELOG.md)" = "## $GITHUB_REF_NAME"
+          python3 -B cursors/test_skin.py
+          python3 -B -m unittest discover -s .github/scripts -p test_check_release.py
 
   build:
     needs: check
@@ -64,14 +66,10 @@ jobs:
           tar -czf "dist/MeowFollow-$TAG-linux-x64.tar.gz" -C linux MeowFollow README.md README.en.md LICENSE SOUNDS.md
           cp artifacts/MeowFollow-macos-universal/MeowFollow-macos-universal.zip "dist/MeowFollow-$TAG-macos-universal.zip"
           git -c core.autocrlf=true archive --format=zip -o "dist/Xiaoyugan-cursors-$TAG.zip" HEAD:cursors
-          (cd dist
-            for f in *.zip; do unzip -tq "$f"; done
-            unzip -Z1 "MeowFollow-$TAG-macos-universal.zip" | grep -Fx 'MeowFollow.app/Contents/MacOS/MeowFollow'
-            tar -tzf "MeowFollow-$TAG-linux-x64.tar.gz" | grep -Fx MeowFollow
-            sha256sum *.zip *.tar.gz > SHA256SUMS
-            test "$(wc -l < SHA256SUMS)" -eq 4
-            sha256sum -c SHA256SUMS
-          )
+          (cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS)
+          python3 -B .github/scripts/check_release.py "$TAG" dist
+          unzip -p "dist/MeowFollow-$TAG-win-x64.zip" MeowFollow.exe | cmp - artifacts/MeowFollow-windows-x64/swallow-follow.exe
+          tar -xOzf "dist/MeowFollow-$TAG-linux-x64.tar.gz" MeowFollow | cmp - artifacts/MeowFollow-linux-x64/swallow-follow
           awk -v tag="$TAG" '/^## / {show=($2==tag); next} show && NF {print}' CHANGELOG.md > notes.md
           test -s notes.md
       - name: Publish only a complete draft
@@ -79,13 +77,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if draft=$(gh release view "$TAG" --json isDraft -q .isDraft); then
-            test "$draft" = true || { echo "Release already public"; exit 1; }
-          else
+          test "$(git ls-remote --exit-code origin "refs/tags/$TAG^{}" | cut -f1)" = "$(git rev-parse HEAD)"
+          if ! gh release view "$TAG" >/dev/null; then
             gh release create "$TAG" --verify-tag --draft --title "喵随 $TAG" --notes-file notes.md
           fi
+          api=$(gh release view "$TAG" --json apiUrl,isDraft,isPrerelease -q 'select(.isDraft and (.isPrerelease | not)) | .apiUrl')
+          [[ "$api" == "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/"* ]] || { echo "Expected a stable draft"; exit 1; }
           gh release upload "$TAG" dist/* --clobber
-          gh release view "$TAG" --json assets -q '.assets[] | [.name, .size] | @tsv' | sort > uploaded
-          (cd dist && stat --printf='%n\t%s\n' * | sort) > expected
-          diff -u expected uploaded
+          gh api "$api" > draft.json
+          python3 -B .github/scripts/check_release.py "$TAG" dist --draft draft.json
           gh release edit "$TAG" --draft=false --latest

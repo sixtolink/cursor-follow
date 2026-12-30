@@ -213,6 +213,11 @@ pub(crate) fn take_events() -> Vec<Event> {
     }
 }
 
+/// 仅 GitHub 附件需要跳转到存储服务。官网和杭州镜像必须直接返回文件。
+pub(crate) fn allow_redirects(url: &str) -> bool {
+    url.starts_with("https://github.com/")
+}
+
 /// 有大小上限的 HTTPS GET；清单和安装包使用不同的限额。
 pub fn http_get(url: &str, limit: usize) -> Option<Vec<u8>> {
     if !url.starts_with("https://") { return None; }

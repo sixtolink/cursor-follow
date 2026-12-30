@@ -9,10 +9,11 @@ function Invoke-ReleaseGit {
     $result
 }
 
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+\.\d+)"$').Matches.Groups[1].Value
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"$').Matches.Groups[1].Value
 $tag = "v$version"
-if (-not $version -or -not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($tag))$")) {
-    throw 'Missing numeric version or matching CHANGELOG.md entry'
+$first = Select-String -Path CHANGELOG.md -Pattern '^## ' | Select-Object -First 1
+if ($tag -cnotmatch '\Av(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}\z' -or $first.Line -cne "## $tag") {
+    throw 'Missing stable version or matching first CHANGELOG.md entry'
 }
 $head = Invoke-ReleaseGit rev-parse HEAD
 if ($Publish -and (Invoke-ReleaseGit status --porcelain)) { throw 'Commit or set aside local changes first' }

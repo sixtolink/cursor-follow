@@ -546,7 +546,15 @@ pub fn http_get(url: &str, limit: usize) -> Option<Vec<u8>> {
         let connect = WinHttpConnect(session, wide(host).as_ptr(), 443, 0);
         if connect == Default::default() { WinHttpCloseHandle(session); return None; }
         let request = WinHttpOpenRequest(connect, wide("GET").as_ptr(), wide(&path).as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH);
-        let ok = request != Default::default() && WinHttpSendRequest(request, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, 0) != 0 && WinHttpReceiveResponse(request, std::ptr::null_mut()) != 0;
+        let policy = if super::allow_redirects(url) {
+            WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+        } else {
+            WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+        };
+        let ok = request != Default::default()
+            && WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, (&policy as *const u32).cast(), size_of::<u32>() as u32) != 0
+            && WinHttpSendRequest(request, std::ptr::null(), 0, std::ptr::null_mut(), 0, 0, 0) != 0
+            && WinHttpReceiveResponse(request, std::ptr::null_mut()) != 0;
         let result = (|| {
             let mut status = 0u32;
             let mut size = size_of::<u32>() as u32;
